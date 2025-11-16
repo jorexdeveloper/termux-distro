@@ -830,49 +830,48 @@ create_vnc_launcher() {
 	msg -t "Lemme create a vnc wrapper in ${DISTRO_NAME}."
 	local vnc_launcher="${ROOTFS_DIRECTORY}/usr/local/bin/vnc"
 	mkdir -p "${ROOTFS_DIRECTORY}/usr/local/bin" >>"${LOG_FILE}" 2>&1 && cat >"${vnc_launcher}" 2>>"${LOG_FILE}" <<-EOF
-		#!/usr/bin/bash
+		#!/bin/bash
 
 		################################################################################
 		#                                                                              #
-		#     vnc wrapper.                                                             #
+		# vnc wrapper                                                                  #
 		#                                                                              #
-		#     This script starts the vnc server.                                       #
+		# This script starts the vnc server                                            #
 		#                                                                              #
-		#     Copyright (C) 2023-2025  ${AUTHOR} <${GITHUB}>        #
+		# Copyright (C) 2023-2025  ${AUTHOR} <${GITHUB}>            #
 		#                                                                              #
 		################################################################################
 
 		root_check() {
-		    if [ "\${EUID}" = "0" ] || [ "\$(whoami)" = "root" ]; then
+		    if [[ \${EUID} -eq 0 || \$(id -u) -eq 0 ]]; then
 		        echo "Some applications may not work properly if you run as root."
-		        echo -n "Continue anyway? (y/N) "
-		        read -r reply
-		        case "\${reply}" in
-		            y | Y) return ;;
-		        esac
-		        echo "Cancelled."
+		        read -r -p "Continue anyway? (y/N): " reply
+		        if [[ \${reply} =~ ^(y|Y)$ ]]; then
+		            return
+		        fi
+		        echo "Operation cancelled"
 		        return 1
 		    fi
 		}
 
 		clean_tmp() {
-		    if [ -n "\${DISPLAY}" ]; then
-		        rm -rf "\${TMPDIR:-/tmp}/.X\${DISPLAY}-lock" "/tmp/.X11-unix/X\${DISPLAY}"
+		    if [[ \${DISPLAY} ]]; then
+		        rm -rf "\${TMPDIR}"/.X"\${DISPLAY}"-lock /tmp/.X11-unix/X"\${DISPLAY}"
 		    fi
 		}
 
 		set_geometry() {
 		    case "\${ORIENTATION}" in
-		        p) geometry="\${HEIGHT}x\${WIDTH}" ;;
-		        *) geometry="\${WIDTH}x\${HEIGHT}" ;;
+		        p) geometry=\${HEIGHT}x\${WIDTH} ;;
+		        *) geometry=\${WIDTH}x\${HEIGHT} ;;
 		    esac
 		}
 
 		start_session() {
-		    if [ -e "\${HOME}/.vnc/passwd" ] || [ -e "\${HOME}/.config/tigervnc/passwd" ]; then
-		        export HOME="\${HOME:-/root}"
-		        export USER="\${USER:-root}"
-		        LD_PRELOAD="${LIB_GCC_PATH}"
+		    if [[ -e \${HOME}/.vnc/passwd || -e \${HOME}/.config/tigervnc/passwd ]]; then
+		        export HOME=\${HOME}
+		        export USER=\${USER}
+		        LD_PRELOAD=${LIB_GCC_PATH}
 		        vncserver "\${DISPLAY}" -geometry "\${geometry}" -depth "\${DEPTH}" "\${@}"
 		    else
 		        vncpasswd && start_session
@@ -888,17 +887,17 @@ create_vnc_launcher() {
 		}
 
 		print_usage() {
-		    echo "Usage \$(basename "\${0}") [<command>]."
-		    echo ""
+		    echo "Usage: \$(basename "\${0}") [COMMAND]"
+		    echo
 		    echo "Without any command, starts a new vnc session."
-		    echo ""
-		    echo "Commands include:"
+		    echo
+		    echo "Commands:"
 		    echo "  kill             Kill vnc session."
 		    echo "  status           List active vnc sessions."
 		    echo "  landscape        Use landscape (\${HEIGHT}x\${WIDTH}) orientation. (default)"
 		    echo "  potrait          Use potrait (\${WIDTH}x\${HEIGHT}) orientation."
 		    echo "  help             Print this message and exit."
-		    echo ""
+		    echo
 		    echo "Extra options are parsed to the installed vnc server, see vncserver(1)."
 		}
 
@@ -907,12 +906,11 @@ create_vnc_launcher() {
 		#############
 
 		DEPTH=24
-		WIDTH=1440
-		HEIGHT=720
-		ORIENTATION="l"
+		WIDTH=1920
+		HEIGHT=1200
+		ORIENTATION=l
 
-		opts=()
-		while [ "\${#}" -gt 0 ]; do
+		while [[ \${#} -gt 0 ]]; do
 		    case "\${1}" in
 		        p | potrait)
 		            ORIENTATION=p
@@ -930,20 +928,22 @@ create_vnc_launcher() {
 		            print_usage
 		            exit
 		            ;;
-		        *) opts=("\${opts[@]}" "\${1}") ;;
+		        *) break ;;
 		    esac
 		    shift
 		done
 
-		if ! { [ -x "\$(command -v vncserver)" ] && [ -x "\$(command -v vncpasswd)" ]; }; then
+		if ! {
+		    command -v vncserver && command -v vncpasswd
+		} &>/dev/null; then
 		    echo "No vnc server found."
 		    exit 1
 		fi
 
 		case "\${action}" in
-		    k) kill_session "\${opts[@]}" ;;
-		    s) check_status "\${opts[@]}" ;;
-		    *) root_check && clean_tmp && set_geometry && start_session "\${opts[@]}" ;;
+		    k) kill_session "\${@}" ;;
+		    s) check_status "\${@}" ;;
+		    *) root_check && clean_tmp && set_geometry && start_session "\${@}" ;;
 		esac
 	EOF
 	if chmod 700 "${vnc_launcher}" >>"${LOG_FILE}" 2>&1; then
