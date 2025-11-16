@@ -234,15 +234,7 @@ create_rootfs_launcher() {
 
 		################################################################################
 		#                                                                              #
-		# $(
-			text="${DISTRO_NAME} Launcher version ${VERSION_NAME}"
-			echo -n "${text}"
-			len=$((76 - ${#text}))
-			while ((len > 0)); do
-				echo -n ' '
-				((len--))
-			done
-		) #
+		# $(printf "%-*s" 76 "${DISTRO_NAME} Launcher version ${VERSION_NAME}") #
 		#                                                                              #
 		# License GPLv3+: GNU GPL version 3 or later                                   #
 		# <https://gnu.org/licenses/gpl.html>                                          #
@@ -255,275 +247,275 @@ create_rootfs_launcher() {
 		# Disable termux-exec
 		unset LD_PRELOAD
 
-		program_name="$(basename "${DISTRO_LAUNCHER}")"
-		working_dir=""
-		home_dir=""
+		program_name=$(basename "${DISTRO_LAUNCHER}")
+		working_dir=
+		home_dir=
 		env_vars=(
-		    "LANG=C.UTF-8"
-		    "TERM=\${TERM:-xterm-256color}"
-		    "PATH=${DEFAULT_PATH}:${TERMUX_FILES_DIR}/usr/local/bin:${TERMUX_FILES_DIR}/usr/bin"
+		    LANG=C.UTF-8
+		    TERM="\${TERM:-xterm-256color}"
+		    PATH=${DEFAULT_PATH}:${TERMUX_FILES_DIR}/usr/local/bin:${TERMUX_FILES_DIR}/usr/bin
 		)
-		custom_ids=""
-		isolated_env=false
+		custom_ids=
+		isolated_env=
 		custom_bindings=()
-		share_tmp=false
-		no_kill_on_exit=false
-		no_link2symlink=false
-		no_proot_errors=false
-		no_sysvipc=false
-		fix_ports=false
-		kernel_release=""
-		user_name=""
+		share_tmp=
+		no_kill_on_exit=
+		no_link2symlink=
+		no_proot_errors=
+		no_sysvipc=
+		fix_ports=
+		kernel_release=
+		user_name=
 
 		# Process command line arguments
-		while [ "\${#}" -gt 0 ]; do
+		while [[ \${#} -gt 0 ]]; do
 		    case "\${1}" in
 		        --wd*)
-		            optarg="\${1/--wd/}"
-		            optarg="\${optarg/=/}"
-		            if [ -z "\${optarg}" ]; then
+		            optarg=\${1/--wd/}
+		            optarg=\${optarg/=/}
+		            if [[ ! \${optarg} ]]; then
 		                shift
-		                optarg="\${1}"
+		                optarg=\${1}
 		            fi
-		            if [ -z "\${optarg}" ]; then
+		            if [[ ! \${optarg} ]]; then
 		                echo "Option '--wd' requires an argument."
 		                exit 1
 		            fi
-		            working_dir="\${optarg}"
+		            working_dir=\${optarg}
 		            ;;
 		        --home*)
-		            optarg="\${1/--home/}"
-		            optarg="\${optarg/=/}"
-		            if [ -z "\${optarg}" ]; then
+		            optarg=\${1/--home/}
+		            optarg=\${optarg/=/}
+		            if [[ ! \${optarg} ]]; then
 		                shift
-		                optarg="\${1}"
+		                optarg=\${1}
 		            fi
-		            if [ -z "\${optarg}" ]; then
+		            if [[ ! \${optarg} ]]; then
 		                echo "Option '--home' requires an argument."
 		                exit 1
 		            fi
-		            home_dir="\${optarg}"
+		            home_dir=\${optarg}
 		            ;;
 		        --env*)
-		            optarg="\${1/--env/}"
-		            optarg="\${optarg/=/}"
-		            if [ -z "\${optarg}" ]; then
+		            optarg=\${1/--env/}
+		            optarg=\${optarg/=/}
+		            if [[ ! \${optarg} ]]; then
 		                shift
-		                optarg="\${1}"
+		                optarg=\${1}
 		            fi
-		            if [ -z "\${optarg}" ]; then
+		            if [[ ! \${optarg} ]]; then
 		                echo "Option '--env' requires an argument."
 		                exit 1
 		            fi
 		            env_vars+=("\${optarg}")
 		            ;;
 		        --id*)
-		            optarg="\${1/--id/}"
-		            optarg="\${optarg/=/}"
-		            if [ -z "\${optarg}" ]; then
+		            optarg=\${1/--id/}
+		            optarg=\${optarg/=/}
+		            if [[ ! \${optarg} ]]; then
 		                shift
-		                optarg="\${1}"
+		                optarg=\${1}
 		            fi
-		            if [ -z "\${optarg}" ]; then
+		            if [[ ! \${optarg} ]]; then
 		                echo "Option '--id' requires an argument."
 		                exit 1
 		            fi
-		            custom_ids="\${optarg}"
+		            custom_ids=\${optarg}
 		            ;;
 		        --termux-ids)
-		            custom_ids="\$(id -u):\$(id -g)"
+		            custom_ids=\$(id -u):\$(id -g)
 		            ;;
 		        --isolated)
-		            isolated_env=true
+		            isolated_env=1
 		            ;;
 		        --bind*)
-		            optarg="\${1/--bind/}"
-		            optarg="\${optarg/=/}"
-		            if [ -z "\${optarg}" ]; then
+		            optarg=\${1/--bind/}
+		            optarg=\${optarg/=/}
+		            if [[ ! \${optarg} ]]; then
 		                shift
-		                optarg="\${1}"
+		                optarg=\${1}
 		            fi
-		            if [ -z "\${optarg}" ]; then
+		            if [[ ! \${optarg} ]]; then
 		                echo "Option '--bind' requires an argument."
 		                exit 1
 		            fi
-		            custom_bindings+=("--bind=\${optarg}")
+		            custom_bindings+=(--bind="\${optarg}")
 		            ;;
 		        --share-tmp)
-		            share_tmp=true
+		            share_tmp=1
 		            ;;
 		        --no-kill-on-exit)
-		            no_kill_on_exit=true
+		            no_kill_on_exit=1
 		            ;;
 		        --no-link2symlink)
-		            no_link2symlink=true
+		            no_link2symlink=1
 		            ;;
 		        --no-proot-errors)
-		            no_proot_errors=true
+		            no_proot_errors=1
 		            ;;
 		        --no-sysvipc)
-		            no_sysvipc=true
+		            no_sysvipc=1
 		            ;;
 		        --fix-ports)
-		            fix_ports=true
+		            fix_ports=1
 		            ;;
 		        --kernel*)
-		            optarg="\${1/--kernel/}"
-		            optarg="\${optarg/=/}"
-		            if [ -z "\${optarg}" ]; then
+		            optarg=\${1/--kernel/}
+		            optarg=\${optarg/=/}
+		            if [[ ! \${optarg} ]]; then
 		                shift
-		                optarg="\${1}"
+		                optarg=\${1}
 		            fi
-		            if [ -z "\${optarg}" ]; then
+		            if [[ ! \${optarg} ]]; then
 		                echo "Option '--kernel' requires an argument."
 		                exit 1
 		            fi
-		            kernel_release="\${optarg}"
+		            kernel_release=\${optarg}
 		            ;;
 		        -r | --rename*)
-		            optarg="\${1/--rename/}"
-		            optarg="\${optarg/=/}"
-		            if [ "\${optarg}" = "-r" ] || [ -z "\${optarg}" ]; then
+		            optarg=\${1/--rename/}
+		            optarg=\${optarg/=/}
+		            if [[ ! \${optarg} || \${optarg} == -r ]]; then
 		                shift
-		                optarg="\${1}"
+		                optarg=\${1}
 		            fi
-		            if [ -z "\${optarg}" ]; then
+		            if [[ ! \${optarg} ]]; then
 		                echo "Option '-r' or '--rename' requires an argument."
 		                exit 1
 		            fi
-		            if ! [ -e "${ROOTFS_DIRECTORY}" ]; then
-		                echo "'${ROOTFS_DIRECTORY}' is missing, exiting."
+		            if [[ ! -e "${ROOTFS_DIRECTORY}" ]]; then
+		                echo "'${ROOTFS_DIRECTORY}' is missing"
 		                exit 1
 		            fi
 		            old_chroot="${ROOTFS_DIRECTORY}"
-		            new_chroot="\$(realpath "\${optarg}")"
-		            rmdir "\${new_chroot}" >/dev/null 2>&1
-		            if [ -e "\${new_chroot}" ]; then
-		                echo "'\${new_chroot}' already exists, exiting."
+		            new_chroot=\$(realpath "\${optarg}")
+		            rmdir "\${new_chroot}" &>/dev/null
+		            if [[ -e \${new_chroot} ]]; then
+		                echo "'\${new_chroot}' already exists"
 		                exit 1
 		            fi
-		            echo "Renaming '\${old_chroot}' to '\${new_chroot}'."
+		            echo "Renaming '\${old_chroot}' to '\${new_chroot}'"
 		            if mv "\${old_chroot}" "\${new_chroot}" &&
-		                echo "Updating proot links, this may take a while." &&
+		                echo "Updating proot links" &&
 		                find "\${new_chroot}" -type l | while read -r name; do
-		                    old_target="\$(readlink "\${name}")"
-		                    if [ "\${old_target:0:\${#old_chroot}}" = "\${old_chroot}" ]; then
+		                    old_target=\$(readlink "\${name}")
+		                    if [[ \${old_target:0:\${#old_chroot}} == "\${old_chroot}" ]]; then
 		                        ln -sf "\${old_target/\${old_chroot}/\${new_chroot}}" "\${name}"
 		                    fi
 		                done &&
-		                echo "Updating \${program_name} command." &&
-		                sed -Ei "s@\${old_chroot}@\${new_chroot}@" "${DISTRO_LAUNCHER}"; then
-		                echo "${DISTRO_NAME} rootfs rename complete."
+		                echo "Updating the \${program_name} command" &&
+		                sed -Ei "s@\${old_chroot}@\${new_chroot}@" ${DISTRO_LAUNCHER}; then
+		                echo "${DISTRO_NAME} rootfs renamed succesfully"
 		                exit
 		            else
-		                echo "${DISTRO_NAME} rootfs rename failed."
+		                echo "Failed to rename ${DISTRO_NAME} rootfs"
 		                exit 1
 		            fi
 		            ;;
 		        -b | --backup*)
 		            optarg="\${1/--backup/}"
 		            optarg="\${optarg/=/}"
-		            if [ "\${optarg}" = "-b" ] || [ -z "\${optarg}" ]; then
+		            if [[ \${optarg} == -b || -z \${optarg} ]]; then
 		                shift
-		                optarg="\${1}"
+		                optarg=\${1}
 		            fi
-		            if [ -z "\${optarg}" ]; then
+		            if [[ ! \${optarg} ]]; then
 		                echo "Option '-b' or '--backup' requires an argument."
 		                exit 1
 		            fi
-		            if ! [ -e "${ROOTFS_DIRECTORY}" ]; then
-		                echo "'${ROOTFS_DIRECTORY}' is missing, exiting."
+		            if [[ ! -e "${ROOTFS_DIRECTORY}" ]]; then
+		                echo "'${ROOTFS_DIRECTORY}' is missing"
 		                exit 1
 		            fi
 		            shift
-		            file="\${optarg}"
+		            file=\${optarg}
 		            include=(.l2s bin boot captures etc home lib media mnt opt proc root run sbin snap srv sys tmp usr var)
 		            exclude=(apex data dev linkerconfig product sdcard storage system vendor "\${@}")
-		            echo "Packing ${DISTRO_NAME} into '\${file}'."
+		            echo "Backing up ${DISTRO_NAME} into '\${file}'"
 		            echo "Including:" "\${include[@]}"
 		            echo "Excluding:" "\${exclude[@]}"
 		            exclude_args=()
 		            for i in "\${exclude[@]}"; do
-		                i="\$(echo -n "\${i}" | sed -E "s@^/@@")"
-		                exclude_args=("\${exclude_args[@]}" "--exclude=\${i}")
+		                i=\$(echo -n "\${i}" | sed -E 's@^/@@')
+		                exclude_args=("\${exclude_args[@]}" --exclude="\${i}")
 		            done
 		            for i in "\${include[@]}" "\${exclude[@]}"; do
-		                mkdir -p "${ROOTFS_DIRECTORY}/\${i}" >/dev/null 2>&1
+		                mkdir -p "${ROOTFS_DIRECTORY}/\${i}" &>/dev/null
 		            done
 		            if tar --warning=no-file-ignored --one-file-system --xattrs --xattrs-include='*' --preserve-permissions --create --auto-compress -C "${ROOTFS_DIRECTORY}" --file="\${file}" "\${exclude_args[@]}" "\${include[@]}"; then
-		                echo "${DISTRO_NAME} backup complete."
+		                echo "${DISTRO_NAME} backed up succesfully"
 		                exit
 		            else
-		                echo "${DISTRO_NAME} backup failed."
+		                echo "Failed to backup ${DISTRO_NAME}"
 		                exit 1
 		            fi
 		            ;;
 		        -R | --restore*)
-		            optarg="\${1/--restore/}"
-		            optarg="\${optarg/=/}"
-		            if [ "\${optarg}" = "-R" ] || [ -z "\${optarg}" ]; then
+		            optarg=\${1/--restore/}
+		            optarg=\${optarg/=/}
+		            if [[ \${optarg} == -R || ! \${optarg} ]]; then
 		                shift
-		                optarg="\${1}"
+		                optarg=\${1}
 		            fi
-		            if [ -z "\${optarg}" ]; then
+		            if [[ ! \${optarg} ]]; then
 		                echo "Option '-R' or '--restore' requires an argument."
 		                exit 1
 		            fi
-		            if ! [ -e "\${optarg}" ]; then
-		                echo "'\${optarg}' is missing, exiting."
+		            if [[ -e \${optarg} ]]; then
+		                echo "'\${optarg}' is missing"
 		                exit 1
 		            fi
-		            if [ -e "${ROOTFS_DIRECTORY}" ] && ! rmdir "${ROOTFS_DIRECTORY}" >/dev/null 2>&1; then
-		                echo "'${ROOTFS_DIRECTORY}' already exists."
-		                echo "  <1> delete"
-		                echo "  <2> overwrite "
-		                echo "  <3> quit (default)"
+		            if [[ -e "${ROOTFS_DIRECTORY}" ]] && ! rmdir "${ROOTFS_DIRECTORY}" &>/dev/null; then
+		                echo "'${ROOTFS_DIRECTORY}' already exists"
+		                echo "  <1> Remove"
+		                echo "  <2> Overwrite "
+		                echo "  <3> Quit (default)"
 		                read -r -p "Select action: " choice
 		                case "\${choice}" in
-		                    1 | d | D)
-		                        echo "Deleting '${ROOTFS_DIRECTORY}'"
-		                        chmod 777 -R "${ROOTFS_DIRECTORY}" >/dev/null 2>&1
-		                        rm -rf "${ROOTFS_DIRECTORY}" || exit 1
+		                    1 | r | R)
+		                        echo "Removing '${ROOTFS_DIRECTORY}'"
+		                        chmod 777 -R "${ROOTFS_DIRECTORY}" &>/dev/null
+		                        rm -rf "${ROOTFS_DIRECTORY}" || {
+		                            echo "Failed to remove '${ROOTFS_DIRECTORY}'" && exit 1
+		                        }
 		                        ;;
 		                    2 | o | O)
-		                        echo "Overwriting '${ROOTFS_DIRECTORY}'."
+		                        echo "Overwriting '${ROOTFS_DIRECTORY}'"
 		                        ;;
 		                    *)
-		                        echo "Operation cancelled."
+		                        echo "Operation cancelled"
 		                        exit 1
 		                        ;;
 		                esac
 		            fi
-		            file="\${optarg}"
-		            echo "Restoring ${DISTRO_NAME} from \${file}."
-		            mkdir -p "${ROOTFS_DIRECTORY}" >/dev/null 2>&1
+		            file=\${optarg}
+		            echo "Restoring ${DISTRO_NAME} from '\${file}'"
+		            mkdir -p "${ROOTFS_DIRECTORY}" &>/dev/null
 		            if tar --delay-directory-restore --preserve-permissions --warning=no-unknown-keyword --extract --auto-compress -C "${ROOTFS_DIRECTORY}" --file "\${file}"; then
-		                echo "${DISTRO_NAME} restore complete."
+		                echo "${DISTRO_NAME} restored succesfully"
 		                exit
 		            else
-		                echo "${DISTRO_NAME} restore failed."
+		                echo "Failed to restore ${DISTRO_NAME}"
 		                exit 1
 		            fi
 		            ;;
 		        -u | --uninstall)
-		            if [ -d "${ROOTFS_DIRECTORY}" ]; then
-		                echo "You are about to uninstall ${DISTRO_NAME} from:"
-		                echo "  ⇒ '${ROOTFS_DIRECTORY}'."
-		                echo "This action will delete all files in this directory!"
-		                if read -r -p "Confirm action (y/N): " choice && [[ "\$choice" =~ ^(y|Y) ]]; then
-		                    echo "Uninstalling ${DISTRO_NAME}."
-		                    chmod 777 -R "${ROOTFS_DIRECTORY}" "${DISTRO_LAUNCHER}" "${DISTRO_SHORTCUT}" >/dev/null 2>&1
-		                    if rm -rf "${ROOTFS_DIRECTORY}" "${DISTRO_LAUNCHER}" "${DISTRO_SHORTCUT}"; then
-		                        echo "${DISTRO_NAME} uninstall complete."
+		            if [[ -d "${ROOTFS_DIRECTORY}" ]]; then
+		                echo "Uninstalling ${DISTRO_NAME} from '${ROOTFS_DIRECTORY}'"
+		                if read -r -p "Confirm action (y/N): " choice && [[ \${choice} =~ ^(y|Y)$ ]]; then
+		                    echo "Uninstalling ${DISTRO_NAME}"
+		                    chmod 777 -R "${ROOTFS_DIRECTORY}" ${DISTRO_LAUNCHER} ${DISTRO_SHORTCUT} &>/dev/null
+		                    if rm -rf "${ROOTFS_DIRECTORY}" ${DISTRO_LAUNCHER} ${DISTRO_SHORTCUT}; then
+		                        echo "${DISTRO_NAME} uninstalled"
 		                        exit
 		                    else
-		                        echo "${DISTRO_NAME} uninstall failed."
+		                        echo "Failed to uninstall ${DISTRO_NAME}"
 		                    fi
 		                else
-		                    echo "Uninstallation cancelled."
+		                    echo "Operation cancelled"
 		                fi
 		            else
-		                echo "No rootfs found in '${ROOTFS_DIRECTORY}'."
+		                echo "No rootfs found in '${ROOTFS_DIRECTORY}'"
 		            fi
 		            exit 1
 		            ;;
@@ -531,16 +523,16 @@ create_rootfs_launcher() {
 		            echo "\${program_name} version ${VERSION_NAME}"
 		            echo "Copyright (C) 2023-2025 ${AUTHOR} <${GITHUB}>."
 		            echo "License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>."
-		            echo ""
+		            echo
 		            echo "This is free software, you are free to change and redistribute it."
 		            echo "There is NO WARRANTY, to the extent permitted by law."
 		            exit
 		            ;;
 		        -h | --help)
 		            echo "Usage: \${program_name} [OPTION] [USERNAME] [-- [COMMAND [ARGS]]]"
-		            echo ""
+		            echo
 		            echo "Login or execute COMMAND in ${DISTRO_NAME} as USERNAME (default=${DEFAULT_LOGIN})."
-		            echo ""
+		            echo
 		            echo "LOGIN OPTIONS:"
 		            echo "      --wd DIR               Set working directory. (defaults to HOME)"
 		            echo "      --home DIR             Set home directory."
@@ -562,7 +554,7 @@ create_rootfs_launcher() {
 		            echo "      --fix-ports            Modify bindings to protected ports to use a"
 		            echo "                             higher port number."
 		            echo "      --kernel STRING        Set the current kernel release."
-		            echo ""
+		            echo
 		            echo "MANAGEMENT OPTIONS:"
 		            echo "  -r, --rename PATH          Rename the rootfs directory."
 		            echo "  -b, --backup FILE [DIRS]   Backup the rootfs directory excluding DIRS."
@@ -571,13 +563,13 @@ create_rootfs_launcher() {
 		            echo "                             extension."
 		            echo "  -R, --restore FILE         Restore the rootfs directory from TAR archive."
 		            echo "  -u, --uninstall            Uninstall ${DISTRO_NAME}."
-		            echo ""
+		            echo
 		            echo "OTHER OPTIONS:"
 		            echo "  -v, --version              Print program version and exit."
 		            echo "  -h, --help                 Print help message and exit."
-		            echo ""
-		            echo "For further inquiries, visit:"
-		            echo "  ⇒ ${GITHUB}/${DISTRO_REPOSITORY}"
+		            echo
+		            echo "For more information, visit:"
+		            echo "⇒ ${GITHUB}/${DISTRO_REPOSITORY}"
 		            exit
 		            ;;
 		        --)
@@ -590,8 +582,8 @@ create_rootfs_launcher() {
 		            exit 1
 		            ;;
 		        *)
-		            if [ -z "\${user_name}" ]; then
-		                user_name="\${1}"
+		            if [[ ! \${user_name} ]]; then
+		                user_name=\${1}
 		            else
 		                echo "Received too many arguments. Did you forget to add '--'?"
 		                echo "See '\${program_name} --help' for more information"
@@ -603,221 +595,221 @@ create_rootfs_launcher() {
 		done
 
 		# Set login name
-		if [ -z "\${user_name}" ]; then
-		    user_name="${DEFAULT_LOGIN}"
+		if [[ ! \${user_name} ]]; then
+		    user_name=${DEFAULT_LOGIN}
 		fi
 
 		# Check if user exists
-		if ! [ -e "${ROOTFS_DIRECTORY}/etc/passwd" ] || ! grep -qE "^\${user_name}:" "${ROOTFS_DIRECTORY}/etc/passwd" >/dev/null 2>&1; then
-		    echo "User '\${user_name}' does not exist in ${DISTRO_NAME}."
+		if [[ ! -e "${ROOTFS_DIRECTORY}"/etc/passwd ]] || ! grep -qE "^\${user_name}:" "${ROOTFS_DIRECTORY}"/etc/passwd &>/dev/null; then
+		    echo "User \${user_name} does not exist in ${DISTRO_NAME}."
 		    exit 1
 		fi
 
 		# Set home directory
-		if [ -z "\${home_dir}" ]; then
-		    if [ "\${user_name}" = "root" ]; then
-		        home_dir="/root"
+		if [[ ! \${home_dir} ]]; then
+		    if [[ \${user_name} == root ]]; then
+		        home_dir=/root
 		    else
-		        home_dir="/home/\${user_name}"
+		        home_dir=/home/\${user_name}
 		    fi
 		fi
 
 		# Set home directory in environment
-		env_vars=("HOME=\${home_dir}" "\${env_vars[@]}")
-		mkdir -p "${ROOTFS_DIRECTORY}\${home_dir}" >/dev/null 2>&1
+		env_vars=(HOME="\${home_dir}" "\${env_vars[@]}")
+		mkdir -p "${ROOTFS_DIRECTORY}\${home_dir}" &>/dev/null
 
 		# Prevent running as root
-		if [ "\${EUID}" = "0" ] || [ "\$(id -u)" = "0" ]; then
-		    echo "I can't let you start ${DISTRO_NAME} with root permissions! This can cause several issues and potentially damage your phone."
+		if [[ \${EUID} -eq 0 || \$(id -u) -eq 0 ]]; then
+		    echo "Do NOT start ${DISTRO_NAME} with root permissions! This can cause several issues and potentially damage your phone."
 		    exit 1
 		fi
 
 		# Prevent running within proot
-		pid="\$(grep TracerPid "/proc/\$\$/status" | cut -d \$'\t' -f 2)"
-		if [ "\${pid}" != 0 ]; then
-		    if [ "\$(grep Name "/proc/\${pid}/status" | cut -d \$'\t' -f 2)" = "proot" ]; then
-		        echo "I can't let you start ${DISTRO_NAME} within proot! This can lead to performance degradation and other issues."
+		pid=\$(grep TracerPid /proc/\$\$/status | awk '{print \$2}')
+		if [[ \${pid} != 0 ]]; then
+		    if [[ \$(grep Name /proc/"\${pid}"/status | awk '{print \$2}') == proot ]]; then
+		        echo "Do NOT start ${DISTRO_NAME} within proot! This can lead to performance degradation and other issues."
 		        exit 1
 		    fi
 		fi
 
 		# Check for login command
-		if [ -z "\${*}" ]; then
+		if [[ ! \${*} ]]; then
 		    # Prefer su as login command
-		    if [ -x "${ROOTFS_DIRECTORY}/usr/bin/su" ]; then
+		    if [[ -x "${ROOTFS_DIRECTORY}"/usr/bin/su ]]; then
 		        set -- su --login "\${user_name}"
-		    elif [ -x "${ROOTFS_DIRECTORY}/usr/bin/login" ]; then
+		    elif [[ -x "${ROOTFS_DIRECTORY}"/usr/bin/login ]]; then
 		        set -- login "\${user_name}"
 		    else
-		        echo "Couldn't find any login command in the guest rootfs."
+		        echo "No login command found in the guest rootfs."
 		        echo "See '\${program_name} --help' to learn how to run programs without logging in."
 		        exit 1
 		    fi
 		fi
 
 		# Create directory where proot stores all hard link info
-		export PROOT_L2S_DIR="${ROOTFS_DIRECTORY}/.l2s"
-		if ! [ -d "\${PROOT_L2S_DIR}" ]; then
+		export PROOT_L2S_DIR="${ROOTFS_DIRECTORY}"/.l2s
+		if [[ ! -d \${PROOT_L2S_DIR} ]]; then
 		    mkdir -p "\${PROOT_L2S_DIR}"
 		fi
 
 		# Create fake /root/.version required by some apps i.e LibreOffice
-		if ! [ -f "${ROOTFS_DIRECTORY}/root/.version" ]; then
-		    mkdir -p "${ROOTFS_DIRECTORY}/root" && touch "${ROOTFS_DIRECTORY}/root/.version"
+		if [[ ! -f "${ROOTFS_DIRECTORY}"/root/.version ]]; then
+		    mkdir -p "${ROOTFS_DIRECTORY}"/root && touch "${ROOTFS_DIRECTORY}"/root/.version
 		fi
 
 		proot_args=()
-		proot_args+=("-L")
-		proot_args+=("--cwd=\${working_dir:-\${home_dir}}")
-		proot_args+=("--rootfs=${ROOTFS_DIRECTORY}")
+		proot_args+=(-L)
+		proot_args+=(--cwd="\${working_dir:-\${home_dir}}")
+		proot_args+=(--rootfs="${ROOTFS_DIRECTORY}")
 
 		# Use custom UID/GID
-		if [ -n "\${custom_ids}" ]; then
-		    proot_args+=("--change-id=\${custom_ids}")
+		if [[ \${custom_ids} ]]; then
+		    proot_args+=(--change-id="\${custom_ids}")
 		else
-		    proot_args+=("--root-id")
+		    proot_args+=(--root-id)
 		fi
 
 		# Enable proot hard-link emulation
-		if ! "\${no_link2symlink}"; then
-		    proot_args+=("--link2symlink")
+		if [[ ! \${no_link2symlink} ]]; then
+		    proot_args+=(--link2symlink)
 		fi
 
 		# Kill all processes on command exit
-		if ! "\${no_kill_on_exit}"; then
-		    proot_args+=("--kill-on-exit")
+		if [[ ! \${no_kill_on_exit} ]]; then
+		    proot_args+=(--kill-on-exit)
 		fi
 
 		# Handle System V IPC syscalls in proot
-		if ! "\${no_sysvipc}"; then
-		    proot_args+=("--sysvipc")
+		if [[ ! \${no_sysvipc} ]]; then
+		    proot_args+=(--sysvipc)
 		fi
 
 		# Make current kernel appear as kernel_release
-		proot_args+=("--kernel-release=\${kernel_release:-${KERNEL_RELEASE}}")
+		proot_args+=(--kernel-release="\${kernel_release:-${KERNEL_RELEASE}}")
 
 		# Turn off proot errors
-		if \${no_proot_errors}; then
-		    proot_args+=("--verbose=-1")
+		if [[ \${no_proot_errors} ]]; then
+		    proot_args+=(--verbose=-1)
 		fi
 
 		# Core file systems that should always be present.
-		proot_args+=("--bind=/dev")
-		proot_args+=("--bind=/dev/urandom:/dev/random")
-		proot_args+=("--bind=/proc")
-		proot_args+=("--bind=/proc/self/fd:/dev/fd")
-		proot_args+=("--bind=/proc/self/fd/0:/dev/stdin")
-		proot_args+=("--bind=/proc/self/fd/1:/dev/stdout")
-		proot_args+=("--bind=/proc/self/fd/2:/dev/stderr")
-		proot_args+=("--bind=/sys")
+		proot_args+=(--bind=/dev)
+		proot_args+=(--bind=/dev/urandom:/dev/random)
+		proot_args+=(--bind=/proc)
+		proot_args+=(--bind=/proc/self/fd:/dev/fd)
+		proot_args+=(--bind=/proc/self/fd/0:/dev/stdin)
+		proot_args+=(--bind=/proc/self/fd/1:/dev/stdout)
+		proot_args+=(--bind=/proc/self/fd/2:/dev/stderr)
+		proot_args+=(--bind=/sys)
 
 		# Fake system data entries restricted by Android OS
-		if ! [ -r /proc/loadavg ]; then
-		    proot_args+=("--bind=${ROOTFS_DIRECTORY}/proc/.loadavg:/proc/loadavg")
+		if [[ ! -r /proc/loadavg ]]; then
+		    proot_args+=(--bind="${ROOTFS_DIRECTORY}"/proc/.loadavg:/proc/loadavg)
 		fi
-		if ! [ -r /proc/stat ]; then
-		    proot_args+=("--bind=${ROOTFS_DIRECTORY}/proc/.stat:/proc/stat")
+		if [[ ! -r /proc/stat ]]; then
+		    proot_args+=(--bind="${ROOTFS_DIRECTORY}"/proc/.stat:/proc/stat)
 		fi
-		if ! [ -r /proc/uptime ]; then
-		    proot_args+=("--bind=${ROOTFS_DIRECTORY}/proc/.uptime:/proc/uptime")
+		if [[ ! -r /proc/uptime ]]; then
+		    proot_args+=(--bind="${ROOTFS_DIRECTORY}"/proc/.uptime:/proc/uptime)
 		fi
-		if ! [ -r /proc/version ]; then
-		    proot_args+=("--bind=${ROOTFS_DIRECTORY}/proc/.version:/proc/version")
+		if [[ ! -r /proc/version ]]; then
+		    proot_args+=(--bind="${ROOTFS_DIRECTORY}"/proc/.version:/proc/version)
 		fi
-		if ! [ -r /proc/vmstat ]; then
-		    proot_args+=("--bind=${ROOTFS_DIRECTORY}/proc/.vmstat:/proc/vmstat")
+		if [[ ! -r /proc/vmstat ]]; then
+		    proot_args+=(--bind="${ROOTFS_DIRECTORY}"/proc/.vmstat:/proc/vmstat)
 		fi
-		if ! [ -r /proc/sys/kernel/cap_last_cap ]; then
-		    proot_args+=("--bind=${ROOTFS_DIRECTORY}/proc/.sysctl_entry_cap_last_cap:/proc/sys/kernel/cap_last_cap")
+		if [[ ! -r /proc/sys/kernel/cap_last_cap ]]; then
+		    proot_args+=(--bind="${ROOTFS_DIRECTORY}"/proc/.sysctl_entry_cap_last_cap:/proc/sys/kernel/cap_last_cap)
 		fi
 
 		# Fake battery stats
-		if ! [ -r /sys/class/power_supply/BAT0/uevent ]; then
-		    proot_args+=("--bind=${ROOTFS_DIRECTORY}/sys/class/power_supply/BAT0/.uevent:/sys/class/power_supply/BAT0/uevent")
+		if [[ ! -r /sys/class/power_supply/BAT0/uevent ]]; then
+		    proot_args+=(--bind="${ROOTFS_DIRECTORY}"/sys/class/power_supply/BAT0/.uevent:/sys/class/power_supply/BAT0/uevent)
 		fi
 
 		# Bind /tmp to /dev/shm
-		proot_args+=("--bind=${ROOTFS_DIRECTORY}/tmp:/dev/shm")
-		if ! [ -d "${ROOTFS_DIRECTORY}/tmp" ]; then
-		    mkdir -p "${ROOTFS_DIRECTORY}/tmp"
+		proot_args+=(--bind="${ROOTFS_DIRECTORY}"/tmp:/dev/shm)
+		if [[ ! -d "${ROOTFS_DIRECTORY}/tmp" ]]; then
+		    mkdir -p "${ROOTFS_DIRECTORY}"/tmp
 		fi
-		chmod 1777 "${ROOTFS_DIRECTORY}/tmp" >/dev/null 2>&1
+		chmod 1777 "${ROOTFS_DIRECTORY}"/tmp &>/dev/null
 
 		# Add host system specific files and directories
-		if ! "\${isolated_env}"; then
+		if [[ ! \${isolated_env} ]]; then
 		    for dir in /apex /data/app /data/dalvik-cache /data/misc/apexdata/com.android.art/dalvik-cache /product /system /vendor; do
-		        if ! [ -d "\${dir}" ]; then
+		        if [[ ! -d \${dir} ]]; then
 		            continue
 		        fi
-		        dir_mode="\$(stat --format='%a' "\${dir}")"
+		        dir_mode=\$(stat --format='%a' "\${dir}")
 		        if [[ \${dir_mode:2} =~ ^[157]$ ]]; then
 		            proot_args+=("--bind=\${dir}")
 		        fi
 		    done
 
-		    # Required by termux-api Android 11
-		    if [ -e "/linkerconfig/ld.config.txt" ]; then
-		        proot_args+=("--bind=/linkerconfig/ld.config.txt")
+		    # Required by termux-api Android 11+
+		    if [[ -e /linkerconfig/ld.config.txt ]]; then
+		        proot_args+=(--bind=/linkerconfig/ld.config.txt)
 		    fi
 
 		    # Used by getprop
-		    if [ -f /property_contexts ]; then
-		        proot_args+=("--bind=/property_contexts")
+		    if [[ -f /property_contexts ]]; then
+		        proot_args+=(--bind=/property_contexts)
 		    fi
 
-		    proot_args+=("--bind=/data/data/com.termux/cache")
-		    proot_args+=("--bind=${TERMUX_FILES_DIR}/home")
-		    proot_args+=("--bind=${TERMUX_FILES_DIR}/usr")
+		    proot_args+=(--bind=/data/data/com.termux/cache)
+		    proot_args+=(--bind=${TERMUX_FILES_DIR}/home)
+		    proot_args+=(--bind=${TERMUX_FILES_DIR}/usr)
 
-		    if [ -d "${TERMUX_FILES_DIR}/apps" ]; then
-		        proot_args+=("--bind=${TERMUX_FILES_DIR}/apps")
+		    if [[ -d ${TERMUX_FILES_DIR}/apps ]]; then
+		        proot_args+=(--bind=${TERMUX_FILES_DIR}/apps)
 		    fi
 
-		    if [ -r /storage ]; then
-		        proot_args+=("--bind=/storage")
-		        proot_args+=("--bind=/storage/emulated/0:/sdcard")
+		    if [[ -r /storage ]]; then
+		        proot_args+=(--bind=/storage)
+		        proot_args+=(--bind=/storage/emulated/0:/sdcard)
 		    else
-		        if [ -r /storage/self/primary/ ]; then
-		            storage_path="/storage/self/primary"
-		        elif [ -r /storage/emulated/0/ ]; then
-		            storage_path="/storage/emulated/0"
-		        elif [ -r /sdcard/ ]; then
-		            storage_path="/sdcard"
+		        if [[ -r /storage/self/primary/ ]]; then
+		            storage_path=/storage/self/primary
+		        elif [[ -r /storage/emulated/0/ ]]; then
+		            storage_path=/storage/emulated/0
+		        elif [[ -r /sdcard/ ]]; then
+		            storage_path=/sdcard
 		        else
-		            storage_path=""
+		            storage_path=
 		        fi
-		        if [ -n "\${storage_path}" ]; then
-		            proot_args+=("--bind=\${storage_path}:/sdcard")
-		            proot_args+=("--bind=\${storage_path}:/storage/emulated/0")
-		            proot_args+=("--bind=\${storage_path}:/storage/self/primary")
+		        if [[ \${storage_path} ]]; then
+		            proot_args+=(--bind="\${storage_path}":/sdcard)
+		            proot_args+=(--bind="\${storage_path}":/storage/emulated/0)
+		            proot_args+=(--bind="\${storage_path}":/storage/self/primary)
 		        fi
 		    fi
 
-		    if [ -n "\${EXTERNAL_STORAGE}" ]; then
-		        proot_args+=("--bind=\${EXTERNAL_STORAGE}")
+		    if [[ \${EXTERNAL_STORAGE} ]]; then
+		        proot_args+=(--bind="\${EXTERNAL_STORAGE}")
 		    fi
 		fi
 
 		# Bind the tmp folder of the host system to the guest system (ignores --isolated)
-		if \${share_tmp}; then
-		    proot_args+=("--bind=\${TMPDIR:-${TERMUX_FILES_DIR}/usr/tmp}:/tmp")
+		if [[ \${share_tmp} ]]; then
+		    proot_args+=(--bind="\${TMPDIR:-${TERMUX_FILES_DIR}/usr/tmp}":/tmp)
 		fi
 
 		# Bind custom directories
-		if [ \${#custom_bindings} -gt 0 ]; then
+		if [[ \${#custom_bindings} -gt 0 ]]; then
 		    proot_args+=("\${custom_bindings[@]}")
 		fi
 
 		# Modify bindings to protected ports to use a higher port number.
-		if \${fix_ports}; then
-		    proot_args+=("-p")
+		if [[ \${fix_ports} ]]; then
+		    proot_args+=(-p)
 		fi
 
 		# Setup the default environment
-		proot_args+=("/usr/bin/env" "-i" "\${env_vars[@]}")
+		proot_args+=(/usr/bin/env -i "\${env_vars[@]}")
 
 		# Enable audio support in distro (for root users, add option '--system')
-		if ! pidof -q pulseaudio >/dev/null 2>&1; then
+		if ! pidof -q pulseaudio &>/dev/null; then
 		    pulseaudio --start --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1" --exit-idle-time=-1
 		fi
 
