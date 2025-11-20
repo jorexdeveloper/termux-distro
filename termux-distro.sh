@@ -2,7 +2,7 @@
 
 ################################################################################
 #                                                                              #
-# Termux Distro Backend.                                                       #
+# Termux Distro.                                                               #
 #                                                                              #
 # Backend for installing a Linux Distro in Termux.                             #
 #                                                                              #
@@ -22,20 +22,25 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.       #
 #                                                                              #
 ################################################################################
-# shellcheck disable=SC2155,SC2034,SC2094
+# shellcheck disable=SC2034,SC2059,SC2155
 
 ################################################################################
 # Prevents running this program in the wrong environment                       #
 ################################################################################
 safety_check() {
-	if [ "${EUID}" = "0" ] || [ "$(id -u)" = "0" ]; then
-		msg -aq "I can't let you run this program with root permissions! This can cause several issues and potentially damage your phone."
+	if [[ ${EUID} == 0 || $(id -u) == 0 ]]; then
+		msg -aq "Do NOT run this program with root permissions! This can cause several issues and potentially damage your phone."
 	fi
-	local pid="$(grep TracerPid "/proc/$$/status" | cut -d $'\t' -f 2)"
-	if [ "${pid}" != 0 ]; then
-		if [ "$(grep Name "/proc/${pid}/status" | cut -d $'\t' -f 2)" = "proot" ]; then
-			msg -aq "I can't let you run this program within proot! This can lead to performance degradation and other issues."
+
+	local pid=$(grep TracerPid /proc/$$/status | awk '{print $2}')
+	if [[ ${pid} != 0 ]]; then
+		if [[ $(grep Name /proc/"${pid}"/status | awk '{print $2}') == proot ]]; then
+			msg -aq "Do NOT run this program within proot! This can lead to performance degradation and other issues."
 		fi
+	fi
+
+	if [[ ! -t 0 ]]; then
+		msg -aq "This program depends on terminal input for some actions. Please don't pipe or redirect it."
 	fi
 }
 
@@ -43,8 +48,7 @@ safety_check() {
 # Prints an introducing message                                                #
 ################################################################################
 print_intro() {
-	msg -t "Hi, I'm ${AUTHOR}."
-	msg "I am here to help you to ${action:-install} ${DISTRO_NAME} in Termux."
+	msg -h "Welcome to ${DISTRO_NAME}"
 }
 
 ################################################################################
@@ -52,27 +56,31 @@ print_intro() {
 # Sets global variables: SYS_ARCH LIB_GCC_PATH                                 #
 ################################################################################
 check_arch() {
-	msg -t "First, lemme check your device architecture."
 	local arch
-	if [ -x "$(command -v getprop)" ]; then
-		arch="$(getprop ro.product.cpu.abi 2>>"${LOG_FILE}")"
-	elif [ -x "$(command -v uname)" ]; then
-		arch="$(uname -m 2>>"${LOG_FILE}")"
+	if command -v getprop &>>"${LOG_FILE}"; then
+		arch=$(getprop ro.product.cpu.abi unknown-arch)
+	elif command -v uname &>>"${LOG_FILE}"; then
+		arch=$(uname -m)
 	else
-		msg -q "I have failed to get your device architecture."
+		msg -fq "Failed to get device architecture"
 	fi
+
 	case "${arch}" in
-		"arm64-v8a" | "armv8l")
-			SYS_ARCH="arm64"
-			LIB_GCC_PATH="/usr/lib/aarch64-linux-gnu/libgcc_s.so.1"
+		arm64-v8a | armv8l)
+			SYS_ARCH=arm64
+			LIB_GCC_PATH=/usr/lib/aarch64-linux-gnu/libgcc_s.so.1
 			;;
-		"armeabi" | "armv7l" | "armeabi-v7a")
-			SYS_ARCH="armhf"
-			LIB_GCC_PATH="/usr/lib/arm-linux-gnueabihf/libgcc_s.so.1"
+		armeabi | armv7l | armeabi-v7a)
+			SYS_ARCH=armhf
+			LIB_GCC_PATH=/usr/lib/arm-linux-gnueabihf/libgcc_s.so.1
 			;;
-		*) msg -q "Sorry, '${Y}${arch}${R}' is currently not supported." ;;
+		*)
+			# TODO: Add link to create issue
+			msg -fqe "${arch} is NOT supported"
+			;;
 	esac
-	msg -s "Yup, '${Y}${arch}${G}' is supported!"
+
+	msg -ts "${arch} is supported"
 }
 
 ################################################################################
@@ -80,26 +88,45 @@ check_arch() {
 # pre-installed are installed, if not, attempts to install them                #
 ################################################################################
 package_check() {
-	msg -t "Now lemme make sure that all your packages are up to date."
-	msg "This won't take long."
-	if [ -x "$(command -v pkg)" ] && pkg update -qq -y < <(echo -e "y\ny\ny\ny\ny") >>"${LOG_FILE}" 2>&1 && pkg upgrade -qq -y < <(echo -e "y\ny\ny\ny\ny") >>"${LOG_FILE}" 2>&1; then
-		msg -s "Yup, Everything looks good!"
+	msg -tn "Upgrading Termux packages..."
+	trap 'buffer -h; echo; msg -fem2; exit 130' INT
+	buffer -s
+
+	if buffer -i pkg update -y && pkg update -y &&
+		buffer -i pkg upgrade -y && pkg upgrade -y < <(printf "\n\n\n\n\n"); then
+		buffer -h3
+		trap - INT
+		cursor -u1
+		msg -ts "Termux packages upgraded"
 	else
-		msg -qm0 "I have failed to update your packages."
+		buffer -h5
+		trap - INT
+		cursor -u1
+		msg -te "Failed to upgrade Termux packages"
+		msg -fqm0
 	fi
-	msg -t "Lemme also check if all the required packages are installed."
+
+	msg -tn "Installing program dependencies"
+	trap 'buffer -h; echo; msg -fem2; exit 130' INT
+	buffer -s
+
 	local package
-	for package in curl proot pulseaudio sed tar; do
-		if ! [ -x "$(command -v "${package}")" ]; then
-			msg "Oops, looks like '${Y}${package}${C}' is missing! Let me install it now."
-			if pkg install -y "${package}" < <(echo -e "y\ny\ny\ny\ny") >>"${LOG_FILE}" 2>&1; then
-				msg -s "Done, '${Y}${package}${G}' is now installed!"
-			else
-				msg -qm0 "I have failed to install '${Y}${package}${R}'."
-			fi
+	for package in curl proot pulseaudio sed tar unzip xz-utils; do
+		buffer -i pkg install -y "${package}"
+
+		if ! pkg install -y "${package}"; then
+			buffer -h5
+			trap - INT
+			cursor -u1
+			msg -te "Failed to install ${package}"
+			msg -fqm0
 		fi
 	done
-	msg -s "Yup, you have all the required packages!"
+
+	buffer -h3
+	trap - INT
+	cursor -u1
+	msg -ts "Program dependencies installed"
 }
 
 ################################################################################
@@ -107,37 +134,37 @@ package_check() {
 # Sets global variables: KEEP_ROOTFS_DIRECTORY                                 #
 ################################################################################
 rootfs_directory_check() {
-	if [ -e "${ROOTFS_DIRECTORY}" ]; then
-		if [ -d "${ROOTFS_DIRECTORY}" ]; then
-			if [ -n "$(ls -UA "${ROOTFS_DIRECTORY}" 2>>"${LOG_FILE}")" ]; then
-				msg -tn "Wait, There is an existing rootfs directory of size: …"
-				msg -a "\b${Y}$(du -sh "${ROOTFS_DIRECTORY}" 2>>"${LOG_FILE}" | awk '{print $1}' 2>>"${LOG_FILE}")${C}!"
-				choose -d1 -m "What should I do with it?" -p "Select action" \
-					"use" "delete"
-				case "${?}" in
-					1)
-						msg "Okay, I shall proceed with it."
-						KEEP_ROOTFS_DIRECTORY=1
-						return
-						;;
-					2) ;;
-				esac
+	if [[ -e ${ROOTFS_DIRECTORY} ]]; then
+		if [[ -d ${ROOTFS_DIRECTORY} ]]; then
+			if [[ $(ls -UA "${ROOTFS_DIRECTORY}" 2>>"${LOG_FILE}") ]]; then
+				choose -t "Found an existing rootfs directory" \
+					"Use" "Remove"
+
+				if [[ ${?} -eq 1 ]]; then
+					KEEP_ROOTFS_DIRECTORY=1
+					return
+				fi
 			else
-				remove "${ROOTFS_DIRECTORY}" >>"${LOG_FILE}" 2>&1 || error
+				remove "${ROOTFS_DIRECTORY}" &>>"${LOG_FILE}" || wtf "removing empty rootfs directory"
 				return
 			fi
 		else
-			msg -t "Wait, There is a file of size: ${Y}$(du -sh "${ROOTFS_DIRECTORY}" 2>>"${LOG_FILE}" | awk '{print $1}' 2>>"${LOG_FILE}")${C}"
-			msg "With the same name as the rootfs directory!"
-			if ! ask -n "Should I ${R}delete${C} the it and proceed?"; then
-				msg -q "Alright, exiting!"
+			msg -t "Found an existing file named"
+			msg "${ROOTFS_DIRECTORY}"
+
+			if ! ask -n -- -t "Remove and proceed?"; then
+				msg -fqm2
 			fi
 		fi
-		msg "Okay, deleting '${Y}${ROOTFS_DIRECTORY}${C}'!"
-		if remove "${ROOTFS_DIRECTORY}" >>"${LOG_FILE}" 2>&1; then
-			msg -s "Done, let's proceed."
+
+		msg -tn "Removing ${ROOTFS_DIRECTORY}..."
+
+		if remove "${ROOTFS_DIRECTORY}" &>>"${LOG_FILE}"; then
+			cursor -u1
+			msg -ts "Removed ${ROOTFS_DIRECTORY}"
 		else
-			msg -q "I have failed to delete '${Y}${ROOTFS_DIRECTORY}${R}'."
+			cursor -u1
+			msg -fq "Failed to remove ${ROOTFS_DIRECTORY}"
 		fi
 	fi
 }
@@ -147,60 +174,90 @@ rootfs_directory_check() {
 # Sets global variables: KEEP_ROOTFS_ARCHIVE                                   #
 ################################################################################
 download_rootfs_archive() {
-	if [ -z "${KEEP_ROOTFS_DIRECTORY}" ]; then
-		if [ -e "${ARCHIVE_NAME}" ]; then
-			if [ -f "${ARCHIVE_NAME}" ]; then
-				msg -t "Lemme use the existing rootfs archive."
+	if [[ ! ${KEEP_ROOTFS_DIRECTORY} ]]; then
+		if [[ -e ${ARCHIVE_NAME} ]]; then
+			if [[ -f ${ARCHIVE_NAME} ]]; then
+				msg -t "Using existing rootfs archive"
+
 				KEEP_ROOTFS_ARCHIVE=1
 				return
 			else
-				msg -t "Wait, There is something with the same name as the rootfs archive!"
-				if ! ask -n "Should I ${R}delete${C} it and proceed?"; then
-					msg -q "Alright, exiting!"
+				msg -t "Found item with the same name as the rootfs archive"
+
+				if ! ask -n -- -t "Remove and proceed?"; then
+					msg -fqm2
 				fi
 			fi
-			msg "Okay, deleting '${Y}${ARCHIVE_NAME}${C}'."
-			if remove "${ARCHIVE_NAME}" >>"${LOG_FILE}" 2>&1; then
-				msg -s "Done, let's proceed."
+
+			if remove "${ARCHIVE_NAME}" &>>"${LOG_FILE}"; then
+				msg -ts "Removed ${ARCHIVE_NAME}"
 			else
-				msg -q "I have failed to delete '${Y}${ARCHIVE_NAME}${R}'."
+				msg -fq "Failed to remove ${ARCHIVE_NAME}"
 			fi
 		fi
-		local tmp_dload="${ARCHIVE_NAME}.pending"
-		if [ -z "${KEEP_ROOTFS_ARCHIVE}" ]; then
-			msg -t "Alright, now lemme download the rootfs archive."
+
+		if [[ ${KEEP_ROOTFS_ARCHIVE} ]]; then
+			msg -tn "Downloading new rootfs archive..."
 		else
-			msg -t "Lemme download a new rootfs archive."
+			msg -tn "Downloading rootfs archive"
 		fi
-		msg "The archive size is '${Y}$(curl --disable --fail --location --silent --head "${BASE_URL}/${ARCHIVE_NAME}" | awk 'tolower($1)=="content-length:" {cl=$2} END {print cl+0}' | numfmt --to=iec --suffix=B)${C}', this might take a while."
+
+		msg -a " (${T}$(curl --disable --fail --location --silent --head "${BASE_URL}/${ARCHIVE_NAME}" | awk 'tolower($1)=="content-length:" {cl=$2} END {print cl+0}' | numfmt --to=iec --suffix=B)${P})"
+
+		local tmp_dload=${ARCHIVE_NAME}.pending
 		if curl --disable --fail --location --progress-bar --retry-connrefused --retry 0 --retry-delay 3 --continue-at - --output "${tmp_dload}" "${BASE_URL}/${ARCHIVE_NAME}"; then
-			mv "${tmp_dload}" "${ARCHIVE_NAME}" >>"${LOG_FILE}" 2>&1
-			msg -s "Great, the rootfs download is complete!"
+			mv "${tmp_dload}" "${ARCHIVE_NAME}" &>>"${LOG_FILE}"
+
+			cursor -u3
+			if [[ ${KEEP_ROOTFS_ARCHIVE} ]]; then
+				KEEP_ROOTFS_ARCHIVE=
+				msg -ts "Downloaded new rootfs archive"
+			else
+				msg -ts "Downloaded rootfs archive"
+			fi
 		else
-			msg -qm0 "I have failed to download the rootfs archive."
+			cursor -u1
+			msg -te "Failed to download rootfs archive"
+			msg -fqm0
 		fi
 	fi
 }
 
 ################################################################################
 # Checks the integrity of the rootfs archive                                   #
+# Sets global variables: NEW_ROOTFS_ARCHIVE                                    #
 ################################################################################
 verify_rootfs_archive() {
-	if [ -z "${KEEP_ROOTFS_DIRECTORY}" ]; then
-		msg -t "Give me a sec to make sure the rootfs archive is ok."
-		if grep --regexp="${ARCHIVE_NAME}$" <<<"${TRUSTED_SHASUMS}" 2>>"${LOG_FILE}" | "${SHASUM_CMD}" --quiet --check >>"${LOG_FILE}" 2>&1; then
-			msg -s "Yup, the rootfs archive looks fine!"
-			return
-		else
-			msg -e "The rootfs archive is corrupted and not safe for installation."
-			if [ -n "${KEEP_ROOTFS_ARCHIVE}" ]; then
-				if remove "${ARCHIVE_NAME}"; then
-					download_rootfs_archive
-				else
-					msg -q "I have failed to delete the corrupted rootfs archive."
-				fi
+	if [[ ! ${KEEP_ROOTFS_DIRECTORY} ]]; then
+		msg -tn "Verifying rootfs archive..."
+
+		if grep --regexp="${ARCHIVE_NAME}$" <<<"${TRUSTED_SHASUMS}" 2>>"${LOG_FILE}" | "${SHASUM_CMD}" --quiet --check &>>"${LOG_FILE}"; then
+			cursor -u1
+			if [[ ${NEW_ROOTFS_ARCHIVE} ]]; then
+				msg -ts "New rootfs archive is ok"
+			else
+				msg -ts "Rootfs archive is ok"
+				return
 			fi
-			error
+		else
+			cursor -u1
+			if [[ ${NEW_ROOTFS_ARCHIVE} ]]; then
+				msg -te "New rootfs archive is malformed"
+			else
+				msg -te "Rootfs archive is malformed"
+			fi
+
+			if [[ ${KEEP_ROOTFS_ARCHIVE} ]]; then
+				if remove "${ARCHIVE_NAME}"; then
+					NEW_ROOTFS_ARCHIVE=1
+					download_rootfs_archive
+					verify_rootfs_archive
+				else
+					msg -fq "Failed to remove malformed rootfs archive"
+				fi
+			else
+				wtf "verifying downloaded rootfs archive"
+			fi
 		fi
 	fi
 }
@@ -209,17 +266,21 @@ verify_rootfs_archive() {
 # Extracts the contents of the rootfs archive                                  #
 ################################################################################
 extract_rootfs_archive() {
-	if [ -z "${KEEP_ROOTFS_DIRECTORY}" ]; then
-		msg -t "Now, grab a coffee while I extract the rootfs archive."
-		msg "This will take a while."
-		trap 'msg -e "Extraction process interupted. Clearing cache.                 "; echo -ne "${N}${V}"; remove "${ROOTFS_DIRECTORY}" >>"${LOG_FILE}" 2>&1; exit 130' INT
+	if [[ ! ${KEEP_ROOTFS_DIRECTORY} ]]; then
+		msg -t "Extracting rootfs archive"
 		mkdir -p "${ROOTFS_DIRECTORY}"
-		if proot --link2symlink tar --strip="${ARCHIVE_STRIP_DIRS}" --delay-directory-restore --preserve-permissions --warning=no-unknown-keyword --extract --auto-compress --exclude="dev" --file="${ARCHIVE_NAME}" --directory="${ROOTFS_DIRECTORY}" --checkpoint=1024 --checkpoint-action=ttyout="${I}${Y}   I have extracted %{}T in %ds so far  %*\r${N}${V}" >>"${LOG_FILE}" 2>&1; then
-			msg -s "Finally, I am done extracting the rootfs archive!."
+		trap 'printf "\r\e[0J${N}${RC}"; trap - INT; msg -fen "Process interupted (clearing cache...)"; remove "${ROOTFS_DIRECTORY}" &>>"${LOG_FILE}"; cursor -u1; msg -fe "Process interupted (cache cleared)"; exit 130' INT
+
+		if proot --link2symlink tar --strip="${ARCHIVE_STRIP_DIRS}" --delay-directory-restore --preserve-permissions --warning=no-unknown-keyword --extract --auto-compress --exclude="dev" --file="${ARCHIVE_NAME}" --directory="${ROOTFS_DIRECTORY}" --checkpoint=102 --checkpoint-action=ttyout="${HC}${S}└${N}  ${T}Progress: %{}T%* \r${N}" &>>"${LOG_FILE}"; then
 			trap - INT
+			cursor -u2
+			msg -ts "Rootfs archive extracted"
 		else
+			trap - INT
+			msg -fen "Failed to extract rootfs archive (clearing cache...)"
 			remove "${ROOTFS_DIRECTORY}" &>>"${LOG_FILE}"
-			msg -q "I have failed to extract the rootfs archive."
+			cursor -u1
+			msg -fq "Failed to extract rootfs archive (cache cleared)"
 		fi
 	fi
 }
@@ -228,8 +289,10 @@ extract_rootfs_archive() {
 # Creates a script used to login into the distro                               #
 ################################################################################
 create_rootfs_launcher() {
-	msg -t "Lemme create a command to launch ${DISTRO_NAME}."
-	mkdir -p "$(dirname "${DISTRO_LAUNCHER}")" >>"${LOG_FILE}" 2>&1 && cat >"${DISTRO_LAUNCHER}" 2>>"${LOG_FILE}" <<-EOF
+	msg -tn "Creating ${DISTRO_NAME} launcher..."
+
+	# shellcheck disable=SC2094
+	mkdir -p "$(dirname "${DISTRO_LAUNCHER}")" &>>"${LOG_FILE}" && cat >"${DISTRO_LAUNCHER}" 2>>"${LOG_FILE}" <<-EOF
 		#!${TERMUX_FILES_DIR}/usr/bin/bash
 
 		################################################################################
@@ -252,7 +315,7 @@ create_rootfs_launcher() {
 		home_dir=
 		env_vars=(
 		    LANG=C.UTF-8
-		    TERM="\${TERM:-xterm-256color}"
+		    TERM=\${TERM:-xterm-256color}
 		    PATH=${DEFAULT_PATH}:${TERMUX_FILES_DIR}/usr/local/bin:${TERMUX_FILES_DIR}/usr/bin
 		)
 		custom_ids=
@@ -816,10 +879,13 @@ create_rootfs_launcher() {
 		# Execute launch command
 		exec proot "\${proot_args[@]}" "\${@}"
 	EOF
-	if ln -sfT "${DISTRO_LAUNCHER}" "${DISTRO_SHORTCUT}" >>"${LOG_FILE}" 2>&1 && termux-fix-shebang "${DISTRO_LAUNCHER}" >>"${LOG_FILE}" 2>&1 && chmod 700 "${DISTRO_LAUNCHER}" >>"${LOG_FILE}" 2>&1; then
-		msg -s "Done, launcher created successfully!"
+
+	if ln -sfT "${DISTRO_LAUNCHER}" "${DISTRO_SHORTCUT}" &>>"${LOG_FILE}" && termux-fix-shebang "${DISTRO_LAUNCHER}" &>>"${LOG_FILE}" && chmod 700 "${DISTRO_LAUNCHER}" &>>"${LOG_FILE}"; then
+		cursor -u1
+		msg -ts "Created ${DISTRO_NAME} launcher"
 	else
-		msg -q "I have failed to create the ${DISTRO_NAME} launcher."
+		cursor -u1
+		msg -fq "Failed to create ${DISTRO_NAME} launcher"
 	fi
 }
 
@@ -827,9 +893,10 @@ create_rootfs_launcher() {
 # Creates a script used to launch the vnc server in the distro                 #
 ################################################################################
 create_vnc_launcher() {
-	msg -t "Lemme create a vnc wrapper in ${DISTRO_NAME}."
-	local vnc_launcher="${ROOTFS_DIRECTORY}/usr/local/bin/vnc"
-	mkdir -p "${ROOTFS_DIRECTORY}/usr/local/bin" >>"${LOG_FILE}" 2>&1 && cat >"${vnc_launcher}" 2>>"${LOG_FILE}" <<-EOF
+	msg -tn "Creating vnc wrapper..."
+
+	local vnc_wrapper=${ROOTFS_DIRECTORY}/usr/local/bin/vnc
+	mkdir -p "$(dirname "${vnc_wrapper}")" &>>"${LOG_FILE}" && cat >"${vnc_wrapper}" 2>>"${LOG_FILE}" <<-EOF
 		#!/bin/bash
 
 		################################################################################
@@ -946,10 +1013,13 @@ create_vnc_launcher() {
 		    *) root_check && clean_tmp && set_geometry && start_session "\${@}" ;;
 		esac
 	EOF
-	if chmod 700 "${vnc_launcher}" >>"${LOG_FILE}" 2>&1; then
-		msg -s "Done, wrapper created successfully!"
+
+	if chmod 700 "${vnc_wrapper}" &>>"${LOG_FILE}"; then
+		cursor -u1
+		msg -ts "Created vnc wrapper"
 	else
-		msg -e "I have failed to create the vnc wrapper."
+		cursor -u1
+		msg -te "Failed to create vnc wrapper"
 	fi
 }
 
@@ -957,73 +1027,107 @@ create_vnc_launcher() {
 # Makes all the required configurations in the distro                          #
 ################################################################################
 make_configurations() {
-	msg -t "Now, lemme make some configurations for you."
-	local config status
+	msg -tn "Configuring ${DISTRO_NAME}..."
+
+	local config status lines=1
 	for config in sys_setup ids_setup extra_setups env_setup; do
-		status="$(${config} 2>>"${LOG_FILE}")"
-		if [ -n "${status//-0/}" ]; then
-			msg -e "Oops, ${config//_/ } failed with error code: (${status})"
+		status=$(${config} 2>>"${LOG_FILE}")
+
+		if [[ ${status//-0/} ]]; then
+			((lines++))
+			msg -Nn
+			msg -ne "${config//_/ } failed (${status})"
 		fi
 	done
-	msg -s "Hopefully, that fixes some startup issues."
+
+	cursor -u"${lines}" -C
+	msg -ts "Configured ${DISTRO_NAME}    "
+
+	if [[ ${lines} -gt 1 ]]; then
+		cursor -d"${lines}" -C
+		echo
+	fi
 }
 
 ################################################################################
-# Sets a custom login shell in distro                                          #
+# Sets the login shell in distro                                               #
 ################################################################################
 set_user_shell() {
-	if [ -x "${ROOTFS_DIRECTORY}/bin/chsh" ] && {
-		if [ -z "${shell}" ]; then
-			if [ -f "${ROOTFS_DIRECTORY}/etc/passwd" ]; then
-				local default_shell="$(basename "$(grep -E "^${DEFAULT_LOGIN}:" "${ROOTFS_DIRECTORY}/etc/passwd" | cut -d: -f7)")"
+	if [[ -x ${ROOTFS_DIRECTORY}/bin/chsh ]] && {
+		if [[ ! ${1} ]]; then
+			local default_shell=
+			if [[ -f ${ROOTFS_DIRECTORY}/etc/passwd ]]; then
+				default_shell=$(basename "$(grep -E "^${DEFAULT_LOGIN}:" "${ROOTFS_DIRECTORY}"/etc/passwd | awk -F: '{print $7}')")
 			fi
-			if [ -z "${default_shell}" ]; then
+
+			if [[ ! ${default_shell} ]]; then
 				return
 			fi
-			ask -y -- -t "Should I change the login shell from '${Y}${default_shell}${C}'?"
+
+			ask -n -- -t "Change login shell? (${T}${default_shell}${P})"
 		fi
 	}; then
 		local shell shells
 		mapfile -t shells < <(sed -E '/^#.*/d; s:^/([a-z]+/)*::' <"${ROOTFS_DIRECTORY}"/etc/shells | sort -u)
-		msg "Installed shells: ${Y}${shells[*]}${C}"
-		msg -n "Input shell name"
-		read -rep ": " -i "${default_shell}" shell
-		if [[ ${shells[*]} == *"${shell}"* ]] && [ -x "${ROOTFS_DIRECTORY}/bin/${shell}" ] && {
-			distro_exec /bin/chsh -s "/usr/bin/${shell}" root >>"${LOG_FILE}" 2>&1
-			if [ "${DEFAULT_LOGIN}" != "root" ]; then
-				distro_exec /bin/chsh -s "/usr/bin/${shell}" "${DEFAULT_LOGIN}" >>"${LOG_FILE}" 2>&1
+
+		choose -t "Select new login shell" \
+			"${shells[@]}"
+		shell=${shells[((${?} - 1))]}
+
+		msg -tn "Setting login shell to ${shell}..."
+
+		if [[ -x ${ROOTFS_DIRECTORY}/bin/${shell} ]] && distro_exec /bin/chsh -s /usr/bin/"${shell}" "${DEFAULT_LOGIN}" &>>"${LOG_FILE}" && {
+			if [[ ${DEFAULT_LOGIN} != root ]]; then
+				distro_exec /bin/chsh -s /usr/bin/"${shell}" root &>>"${LOG_FILE}" || false
 			fi
 		}; then
-			msg -s "The login shell is now '${Y}${shell}${G}'."
+			cursor -u1
+			msg -ts "Login shell set to ${shell}"
 		else
-			msg -e "I have failed to set the login shell to '${Y}${shell}${R}'."
-			ask -n "Wanna try again?" && set_user_shell
+			cursor -u1
+			msg -te "Failed to set login shell to ${shell}"
+
+			if ask -y "Try again?"; then
+				cursor -u7
+				set_user_shell -q
+			fi
 		fi
 	fi
 }
 
 ################################################################################
-# Sets custom local time in distro                                             #
+# Sets the local time in distro                                                #
 ################################################################################
 set_zone_info() {
-	if [ -x "${ROOTFS_DIRECTORY}/bin/ln" ] && {
-		if [ -z "${zone}" ]; then
-			local default_localtime="$(cat "${ROOTFS_DIRECTORY}/etc/timezone" 2>>"${LOG_FILE}")"
-			if [ -z "${default_localtime}" ]; then
-				default_localtime="unknown"
+	if [[ -x ${ROOTFS_DIRECTORY}/bin/ln ]] && {
+		if [[ ! ${1} ]]; then
+			local default_localtime=
+			if [[ -e ${ROOTFS_DIRECTORY}/etc/timezone ]]; then
+				default_localtime=$(cat "${ROOTFS_DIRECTORY}"/etc/timezone 2>>"${LOG_FILE}")
 			fi
-			ask -y -- -t "Should I change the local time from '${Y}${default_localtime}${C}'?"
+
+			if [[ ! ${default_localtime} ]]; then
+				default_localtime=unknown
+				ask -y -- -t "Change local time? (${T}${default_localtime}${P})"
+			else
+				ask -n -- -t "Change local time? (${T}${default_localtime}${P})"
+			fi
 		fi
 	}; then
-		msg -n "Input local time"
-		default_localtime="$(getprop persist.sys.timezone 2>>"${LOG_FILE}")"
+		msg -t "Input new local time"
+		msg -n
+
 		local zone
-		read -rep ": " -i "${default_localtime:-Etc/UTC}" zone
-		if [ -f "${ROOTFS_DIRECTORY}/usr/share/zoneinfo/${zone}" ] && echo "${zone}" >"${ROOTFS_DIRECTORY}/etc/timezone" 2>>"${LOG_FILE}" && distro_exec "/bin/ln" -sfT "/usr/share/zoneinfo/${zone}" "/etc/localtime" 2>>"${LOG_FILE}"; then
-			msg -s "The local time is now '${Y}${zone}${G}'."
+		read -r -e -p "${S}▶${P} " -i "$(getprop persist.sys.timezone Etc/UTC 2>>"${LOG_FILE}")" zone
+
+		if [[ ${zone} && -f ${ROOTFS_DIRECTORY}/usr/share/zoneinfo/${zone} ]] && rm -f "${ROOTFS_DIRECTORY}"/etc/timezone &>>"${LOG_FILE}" && echo "${zone}" >"${ROOTFS_DIRECTORY}"/etc/timezone 2>>"${LOG_FILE}" && distro_exec /bin/ln -sfT /usr/share/zoneinfo/"${zone}" /etc/localtime 2>>"${LOG_FILE}"; then
+			msg -ts "Local time set to ${zone}"
 		else
-			msg -e "I have failed to set the local time to '${Y}${zone}${R}'."
-			ask -n "Wanna try again?" && set_zone_info
+			msg -te "Failed to set local time to ${zone:-empty text}"
+			if ask -y "Try again?"; then
+				cursor -u7
+				set_zone_info -q
+			fi
 		fi
 	fi
 }
@@ -1032,16 +1136,17 @@ set_zone_info() {
 # Makes some clean ups                                                         #
 ################################################################################
 prompt_cleanup() {
-	if [ -z "${KEEP_ROOTFS_DIRECTORY}" ] && [ -z "${KEEP_ROOTFS_ARCHIVE}" ] && [ -f "${ARCHIVE_NAME}" ]; then
-		if ask -n -- -t "Should I ${R}remove${C} the rootfs archive to save space?"; then
-			msg "Okay, removing '!{Y}${ARCHIVE_NAME}${C}'"
-			if remove "${ARCHIVE_NAME}" >>"${LOG_FILE}" 2>&1; then
-				msg -s "Done, the rootfs archive is removed!"
+	if [[ ! "${KEEP_ROOTFS_DIRECTORY}" && ! "${KEEP_ROOTFS_ARCHIVE}" && -f "${ARCHIVE_NAME}" ]]; then
+		if ask -y -- -t "Remove rootfs archive?"; then
+			msg -tn "Removing rootfs archive..."
+
+			if remove "${ARCHIVE_NAME}" &>>"${LOG_FILE}"; then
+				cursor -u1
+				msg -st "Rootfs archive removed"
 			else
-				msg -e "I have failed to remove the rootfs archive."
+				cursor -u1
+				msg -te "Failed to remove rootfs archive"
 			fi
-		else
-			msg "Okay, lemme leave the rootfs archive."
 		fi
 	fi
 }
@@ -1050,47 +1155,74 @@ prompt_cleanup() {
 # Prints a message for successful installation with other useful information   #
 ################################################################################
 show_complete_msg() {
-	if [ "${action}" = "install" ]; then
-		local name="installed"
-	else
-		local name="configured"
+	msg -st "${DISTRO_NAME} ${main_action}ation complete"
+	msg
+
+	local args=(-t "What's next?")
+	local launcher=$(basename "${DISTRO_LAUNCHER}")
+
+	args+=(
+		""
+		"  ${S}●${P} Login as ${DEFAULT_LOGIN}"
+		"       ${T}${launcher}${P}")
+
+	if [[ ${DEFAULT_LOGIN} != root ]]; then
+		args+=(
+			""
+			"  ${S}●${P} Login as root"
+			"       ${T}${launcher} root${P}"
+		)
 	fi
-	msg -st "That's it, ${DISTRO_NAME} is now ${name}."
-	msg "To login as '${Y}${DEFAULT_LOGIN}${C}', just execute '${Y}$(basename "${DISTRO_LAUNCHER}")${C}' or '${Y}$(basename "${DISTRO_SHORTCUT}")${C}'."
-	msg "See '${Y}$(basename "${DISTRO_LAUNCHER}") --help${C}' for more information."
-	if ${GUI_INSTALLED:-false}; then
-		msg -N "To start the Desktop, just login and execute '${Y}vnc${C}'."
-		msg "See '${Y}vnc help${C}' for more information."
-		msg -N "Then open any VNC viewer app and connect to your Desktop."
-		msg -N "\tName: ${Y}${DISTRO_NAME} Desktop${C}"
-		msg -- "\tHost: ${Y}localhost${C}"
-		msg -- "\tPort: ${Y}5900${C}"
-		msg -N "Then input the password you set on first run of '${Y}vnc${C}'."
+
+	if [[ ${DE_INSTALLED} ]]; then
+		args+=(
+			""
+			"  ${S}●${P} Start Desktop"
+			"      ${S}1.${P} ${T}${launcher}${P}"
+			""
+			"      ${S}2.${P} ${T}vnc${P}"
+			""
+			"      ${S}3.${P} Open vnc viewer"
+			""
+			"      ${S}4.${P} Type in vnc viewer"
+			"          Name: ${T}${DISTRO_NAME} Desktop${P}"
+			"          Host: ${T}localhost${P}"
+			"          Port: ${T}5900${P}")
 	fi
-	msg -t "For further inquiries, visit:"
-	msg "⇒ ${B}${U}${GITHUB}/${DISTRO_REPOSITORY}${L}${C}"
+
+	args+=(
+		""
+		"For more information, visit"
+		"${S}${SU}${GITHUB}/${DISTRO_REPOSITORY}${RU}${P}"
+	)
+
+	box "${args[@]}"
+	msg -f "You're all set!"
 }
 
 ################################################################################
 # Uninstalls the rootfs                                                        #
 ################################################################################
 uninstall_rootfs() {
-	if [ -d "${ROOTFS_DIRECTORY}" ]; then
-		msg -at "You are about to uninstall ${DISTRO_NAME} from:"
-		msg "⇒ '${Y}${ROOTFS_DIRECTORY}${C}'."
-		msg -a "This action will ${R}delete${C} all files in this directory!"
-		if ask -n -- -a "Confirm action"; then
-			msg -a "Uninstalling ${DISTRO_NAME}."
-			if remove "${ROOTFS_DIRECTORY}" "${DISTRO_LAUNCHER}" "${DISTRO_SHORTCUT}" >>"${LOG_FILE}" 2>&1; then
-				msg -as "${DISTRO_NAME} uninstall complete."
+	if [[ -d ${ROOTFS_DIRECTORY} && $(ls -UA "${ROOTFS_DIRECTORY}") ]]; then
+		msg -h "Uninstalling ${DISTRO_NAME} from"
+		msg "${T}${ROOTFS_DIRECTORY}${P}"
+
+		if ask -n -- -t "Confirm action"; then
+			msg -fn "Uninstalling ${DISTRO_NAME}..."
+
+			if remove "${ROOTFS_DIRECTORY}" "${DISTRO_LAUNCHER}" "${DISTRO_SHORTCUT}" &>>"${LOG_FILE}"; then
+				cursor -u1
+				msg -fs "${DISTRO_NAME} uninstalled"
 			else
-				msg -aq "${DISTRO_NAME} uninstall failed."
+				cursor -u1
+				msg -fq "Failed to uninstall ${DISTRO_NAME}"
 			fi
 		else
-			msg -aq "Uninstallation cancelled."
+			msg -fqm2
 		fi
 	else
-		msg -aq "No rootfs found in '${Y}${ROOTFS_DIRECTORY}${R}'."
+		msg -aq "No rootfs found in ${ROOTFS_DIRECTORY}"
 	fi
 }
 
@@ -1098,36 +1230,39 @@ uninstall_rootfs() {
 # Prints the program version information                                       #
 ################################################################################
 print_version() {
-	msg -a "${PROGRAM_NAME} version ${Y}${VERSION_NAME}${C}"
-	msg -a "Copyright (C) 2023-2025 ${AUTHOR} <${B}${U}${GITHUB}${L}${C}>."
-	msg -a "License GPLv3+: GNU GPL version 3 or later <${B}${U}https://gnu.org/licenses/gpl.html${L}${C}>."
-	msg -aN "This is free software, you are free to change and redistribute it."
-	msg -a "There is NO WARRANTY, to the extent permitted by law."
+	echo "${PROGRAM_NAME} version ${VERSION_NAME}"
+	echo "Copyright (C) 2023-2025 ${AUTHOR} <${GITHUB}>."
+	echo "License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>."
+	echo
+	echo "This is free software, you are free to change and redistribute it."
+	echo "There is NO WARRANTY, to the extent permitted by law."
 }
 
 ################################################################################
 # Prints the program usage information                                         #
 ################################################################################
 print_usage() {
-	msg -a "Usage: ${Y}${PROGRAM_NAME}${C} [OPTION] [DIRECTORY]"
-	msg -aN "Installs ${DISTRO_NAME} in DIRECTORY."
-	msg -a "(default='${Y}${DEFAULT_ROOTFS_DIR}${C}')"
-	msg -aN "OPTIONS:"
-	msg -- "-d, --directory[=PATH] Change directory to PATH before execution."
-	msg -- "    --install-only     Installation only (use with caution)."
-	msg -- "    --config-only      Configurations only (if already installed)."
-	msg -- "-u, --uninstall        Uninstall ${DISTRO_NAME}."
-	msg -- "    --color[=WHEN]     Enable/Disable color output if supported"
-	msg -- "                       (default='${Y}on${C}'). Valid arguments are:"
-	msg -- "                       [always|on] or [never|off]"
-	msg -- "-l, --log              Log error messages to ${Y}${PROGRAM_NAME%.sh}.log${C}."
-	msg -- "-v, --version          Print program version and exit."
-	msg -- "-h, --help             Print help message and exit."
-	msg -aN "NOTE:"
-	msg -- "The install directory must be within '${Y}${TERMUX_FILES_DIR}${C}'"
-	msg -- "(or its sub-directories) to prevent permission issues."
-	msg -aN "For further inquiries, visit:"
-	msg -- "⇒ ${B}${U}${GITHUB}/${DISTRO_REPOSITORY}${L}${C}"
+	echo "Usage: ${PROGRAM_NAME} [OPTION] [DIRECTORY]"
+	echo
+	echo "Install ${DISTRO_NAME} in DIRECTORY"
+	echo "(default=${DEFAULT_ROOTFS_DIR})"
+	echo
+	echo "OPTIONS:"
+	echo "  -d, --directory PATH   Change directory to PATH before execution."
+	echo "      --install-only     Installation only (use with caution)."
+	echo "      --config-only      Configurations only (if already installed)."
+	echo "  -u, --uninstall        Uninstall ${DISTRO_NAME}."
+	echo "      --color WHEN       Enable/Disable color output if supported"
+	echo "                         (default=on). Valid arguments are:"
+	echo "                         [always|on] or [never|off]"
+	echo "  -l, --log              Log error messages to ${PROGRAM_NAME%.sh}.log."
+	echo "  -v, --version          Print program version and exit."
+	echo "  -h, --help             Print help message and exit."
+	echo
+	echo "NOTE: The install directory must be within ${TERMUX_FILES_DIR} (or any of its sub-directories) to prevent permission issues."
+	echo
+	echo "For more information, visit:"
+	echo "⇒ ${GITHUB}/${DISTRO_REPOSITORY}"
 }
 
 ################################################################################
@@ -1137,22 +1272,26 @@ print_usage() {
 # Date: 2023.03.28, Linux 6.2.1                                                #
 ################################################################################
 sys_setup() {
-	local status=""
+	local status=
+
 	local dir
 	for dir in proc sys sys/.empty sys/class/power_supply/BAT0; do
-		if ! [ -e "${ROOTFS_DIRECTORY}/${dir}" ]; then
+		if [[ ! -e ${ROOTFS_DIRECTORY}/${dir} ]]; then
 			mkdir -p "${ROOTFS_DIRECTORY}/${dir}"
 		fi
+
 		chmod 700 "${ROOTFS_DIRECTORY}/${dir}"
 	done
-	if ! [ -f "${ROOTFS_DIRECTORY}/proc/.loadavg" ]; then
-		cat <<-EOF >"${ROOTFS_DIRECTORY}/proc/.loadavg"
+
+	if [[ ! -f ${ROOTFS_DIRECTORY}/proc/.loadavg ]]; then
+		cat <<-EOF >"${ROOTFS_DIRECTORY}"/proc/.loadavg
 			0.12 0.07 0.02 2/165 765
 		EOF
 	fi
-	status+="-${?}"
-	if ! [ -f "${ROOTFS_DIRECTORY}/proc/.stat" ]; then
-		cat <<-EOF >"${ROOTFS_DIRECTORY}/proc/.stat"
+	status+=-${?}
+
+	if ! [[ -f ${ROOTFS_DIRECTORY}/proc/.stat ]]; then
+		cat <<-EOF >"${ROOTFS_DIRECTORY}"/proc/.stat
 			cpu  1957 0 2877 93280 262 342 254 87 0 0
 			cpu0 31 0 226 12027 82 10 4 9 0 0
 			cpu1 45 0 664 11144 21 263 233 12 0 0
@@ -1171,21 +1310,24 @@ sys_setup() {
 			softirq 75663 0 5903 6 25375 10774 0 243 11685 0 21677
 		EOF
 	fi
-	status+="-${?}"
-	if ! [ -f "${ROOTFS_DIRECTORY}/proc/.uptime" ]; then
-		cat <<-EOF >"${ROOTFS_DIRECTORY}/proc/.uptime"
+	status+=-${?}
+
+	if [[ ! -f ${ROOTFS_DIRECTORY}/proc/.uptime ]]; then
+		cat <<-EOF >"${ROOTFS_DIRECTORY}"/proc/.uptime
 			5400.0 0.0
 		EOF
 	fi
-	status+="-${?}"
-	if ! [ -f "${ROOTFS_DIRECTORY}/proc/.version" ]; then
-		cat <<-EOF >"${ROOTFS_DIRECTORY}/proc/.version"
+	status+=-${?}
+
+	if [[ ! -f ${ROOTFS_DIRECTORY}/proc/.version ]]; then
+		cat <<-EOF >"${ROOTFS_DIRECTORY}"/proc/.version
 			Linux version ${KERNEL_RELEASE} (proot@termux) (gcc (GCC) 12.2.1 20230201, GNU ld (GNU Binutils) 2.40) #1 SMP PREEMPT_DYNAMIC Wed, 01 Mar 2023 00:00:00 +0000
 		EOF
 	fi
-	status+="-${?}"
-	if ! [ -f "${ROOTFS_DIRECTORY}/proc/.vmstat" ]; then
-		cat <<-EOF >"${ROOTFS_DIRECTORY}/proc/.vmstat"
+	status+=-${?}
+
+	if [[ ! -f ${ROOTFS_DIRECTORY}/proc/.vmstat ]]; then
+		cat <<-EOF >"${ROOTFS_DIRECTORY}"/proc/.vmstat
 			nr_free_pages 1743136
 			nr_zone_inactive_anon 179281
 			nr_zone_active_anon 7183
@@ -1366,21 +1508,24 @@ sys_setup() {
 			nr_unstable 0
 		EOF
 	fi
-	status+="-${?}"
-	if ! [ -f "${ROOTFS_DIRECTORY}/proc/.sysctl_entry_cap_last_cap" ]; then
-		cat <<-EOF >"${ROOTFS_DIRECTORY}/proc/.sysctl_entry_cap_last_cap"
+	status+=-${?}
+
+	if [[ ! -f ${ROOTFS_DIRECTORY}/proc/.sysctl_entry_cap_last_cap ]]; then
+		cat <<-EOF >"${ROOTFS_DIRECTORY}"/proc/.sysctl_entry_cap_last_cap
 			40
 		EOF
 	fi
-	status+="-${?}"
-	if ! [ -f "${ROOTFS_DIRECTORY}/proc/.sysctl_inotify_max_user_watches" ]; then
-		cat <<-EOF >"${ROOTFS_DIRECTORY}/proc/.sysctl_inotify_max_user_watches"
+	status+=-${?}
+
+	if [[ ! -f ${ROOTFS_DIRECTORY}/proc/.sysctl_inotify_max_user_watches ]]; then
+		cat <<-EOF >"${ROOTFS_DIRECTORY}"/proc/.sysctl_inotify_max_user_watches
 			4096
 		EOF
 	fi
-	status+="-${?}"
-	if ! [ -f "${ROOTFS_DIRECTORY}/sys/class/power_supply/BAT0/.uevent" ]; then
-		cat <<-EOF >"${ROOTFS_DIRECTORY}/sys/class/power_supply/BAT0/.uevent"
+	status+=-${?}
+
+	if [[ ! -f ${ROOTFS_DIRECTORY}/sys/class/power_supply/BAT0/.uevent ]]; then
+		cat <<-EOF >"${ROOTFS_DIRECTORY}"/sys/class/power_supply/BAT0/.uevent
 			POWER_SUPPLY_NAME=BAT0
 			POWER_SUPPLY_TYPE=Battery
 			POWER_SUPPLY_PRESENT=1
@@ -1403,7 +1548,8 @@ sys_setup() {
 			POWER_SUPPLY_TIME_TO_FULL_NOW=1800
 		EOF
 	fi
-	status+="-${?}"
+	status+=-${?}
+
 	echo -n "${status}"
 }
 
@@ -1411,21 +1557,25 @@ sys_setup() {
 # Writes important environment variables to /etc/environment.                  #
 ################################################################################
 env_setup() {
+	local status=
 	local marker="${PROGRAM_NAME} variables"
-	local env_file="${ROOTFS_DIRECTORY}/etc/environment"
-	local status=""
+
+	local env_file=${ROOTFS_DIRECTORY}/etc/environment
 	sed -i "/^### start\s${marker}\s###$/,/^###\send\s${marker}\s###$/d; /^$/d" "${env_file}"
 	{
 		echo -e "\n### start ${marker} ###"
 		echo -e "# These variables were added by ${PROGRAM_NAME} during"
 		echo -e "# the rootfs installation/configuration and are updated"
 		echo -e "# automatically every time ${PROGRAM_NAME} is executed.\n"
+
+		# Posix syntax only
 		cat >>"${env_file}" <<-EOF
 			# Environment variables
-			export PATH="${DEFAULT_PATH}:${TERMUX_FILES_DIR}/usr/local/bin:${TERMUX_FILES_DIR}/usr/bin"
-			export TERM="${TERM:-xterm-256color}"
+			export PATH=${DEFAULT_PATH}:${TERMUX_FILES_DIR}/usr/local/bin:${TERMUX_FILES_DIR}/usr/bin
+			export TERM=${TERM:-xterm-256color}
+
 			if [ -z "\${LANG}" ]; then
-			    export LANG="en_US.UTF-8"
+			    export LANG=en_US.UTF-8
 			fi
 
 			# pulseaudio server
@@ -1436,28 +1586,32 @@ env_setup() {
 
 			# Misc variables
 			export MOZ_FAKE_NO_SANDBOX=1
-			export TMPDIR="/tmp"
+			export TMPDIR=/tmp
 		EOF
 	} >>"${env_file}"
-	status+="-${?}"
+	status+=-${?}
+
 	echo -e "\n# Host system variables" >>"${env_file}"
 	local var
 	for var in COLORTERM ANDROID_DATA ANDROID_ROOT ANDROID_ART_ROOT ANDROID_I18N_ROOT ANDROID_RUNTIME_ROOT ANDROID_TZDATA_ROOT BOOTCLASSPATH DEX2OATBOOTCLASSPATH; do
-		if [ -n "${!var}" ]; then
-			echo "export ${var}=\"${!var}\"" >>"${env_file}"
+		if [[ ${!var} ]]; then
+			echo "export ${var}=${!var}" >>"${env_file}"
 		fi
 	done
-	status+="-${?}"
+	status+=-${?}
+
 	echo -e "\n### end ${marker} ###\n" >>"${env_file}"
-	# Fix PATH in some configuration files.
+
 	# local f
 	# for f in /etc/bash.bashrc /etc/profile; do # /etc/login.defs
-	# 	if ! [ -e "${ROOTFS_DIRECTORY}${f}" ]; then
+	# 	if [[ ! -e ${ROOTFS_DIRECTORY}${f} ]]; then
 	# 		continue
 	# 	fi
+
 	# 	sed -i -E "s@\<(PATH=)(\"?[^\"[:space:]]+(\"|\$|\>))@\1\"${DEFAULT_PATH}\"@g" "${ROOTFS_DIRECTORY}${f}"
 	# done
-	# status+="-${?}"
+	# status+=-${?}
+
 	echo -n "${status}"
 }
 
@@ -1465,27 +1619,33 @@ env_setup() {
 # Adds android-specific UIDs/GIDs to /etc/group and /etc/gshadow               #
 ################################################################################
 ids_setup() {
-	local status=""
-	chmod u+rw "${ROOTFS_DIRECTORY}/etc/passwd" "${ROOTFS_DIRECTORY}/etc/shadow" "${ROOTFS_DIRECTORY}/etc/group" "${ROOTFS_DIRECTORY}/etc/gshadow" >>"${LOG_FILE}" 2>&1
-	status+="-${?}"
-	if ! grep -qe ':Termux:/:/sbin/nologin' "${ROOTFS_DIRECTORY}/etc/passwd"; then
-		echo "aid_$(id -un):x:$(id -u):$(id -g):Termux:/:/sbin/nologin" >>"${ROOTFS_DIRECTORY}/etc/passwd"
+	local status=
+
+	chmod u+rw "${ROOTFS_DIRECTORY}"/etc/{passwd,shadow,group,gshadow} &>>"${LOG_FILE}"
+	status+=-${?}
+
+	if ! grep -qe ':Termux:/:/sbin/nologin' "${ROOTFS_DIRECTORY}"/etc/passwd; then
+		echo "aid_$(id -un):x:$(id -u):$(id -g):Termux:/:/sbin/nologin" >>"${ROOTFS_DIRECTORY}"/etc/passwd
 	fi
-	status+="-${?}"
-	if ! grep -qe ':18446:0:99999:7:' "${ROOTFS_DIRECTORY}/etc/shadow"; then
-		echo "aid_$(id -un):*:18446:0:99999:7:::" >>"${ROOTFS_DIRECTORY}/etc/shadow"
+	status+=-${?}
+
+	if ! grep -qe ':18446:0:99999:7:' "${ROOTFS_DIRECTORY}"/etc/shadow; then
+		echo "aid_$(id -un):*:18446:0:99999:7:::" >>"${ROOTFS_DIRECTORY}"/etc/shadow
 	fi
-	status+="-${?}"
+	status+=-${?}
+
 	local group_name group_id
 	while read -r group_name group_id; do
-		if ! grep -qe "${group_name}" "${ROOTFS_DIRECTORY}/etc/group"; then
-			echo "aid_${group_name}:x:${group_id}:root,aid_$(id -un)" >>"${ROOTFS_DIRECTORY}/etc/group"
+		if ! grep -qe "${group_name}" "${ROOTFS_DIRECTORY}"/etc/group; then
+			echo "aid_${group_name}:x:${group_id}:root,aid_$(id -un)" >>"${ROOTFS_DIRECTORY}"/etc/group
 		fi
-		if ! grep -qe "${group_name}" "${ROOTFS_DIRECTORY}/etc/gshadow"; then
-			echo "aid_${group_name}:*::root,aid_$(id -un)" >>"${ROOTFS_DIRECTORY}/etc/gshadow"
+
+		if ! grep -qe "${group_name}" "${ROOTFS_DIRECTORY}"/etc/gshadow; then
+			echo "aid_${group_name}:*::root,aid_$(id -un)" >>"${ROOTFS_DIRECTORY}"/etc/gshadow
 		fi
 	done < <(paste <(id -Gn | tr ' ' '\n') <(id -G | tr ' ' '\n'))
-	status+="-${?}"
+	status+=-${?}
+
 	echo -n "${status}"
 }
 
@@ -1493,43 +1653,51 @@ ids_setup() {
 # Configures root access, sets the nameservers and sets host information       #
 ################################################################################
 extra_setups() {
-	local status=""
-	if [ -f "${ROOTFS_DIRECTORY}/root/.bash_profile" ]; then
-		sed -i '/^if/,/^fi/d' "${ROOTFS_DIRECTORY}/root/.bash_profile"
+	local status=
+
+	if [[ -f ${ROOTFS_DIRECTORY}/root/.bash_profile ]]; then
+		sed -i '/^if/,/^fi/d' "${ROOTFS_DIRECTORY}"/root/.bash_profile
 	fi
-	status+="-${?}"
-	if [ -x "${ROOTFS_DIRECTORY}/bin/passwd" ]; then
-		distro_exec "/bin/passwd" -d root
-		if [ "${DEFAULT_LOGIN}" != "root" ]; then
-			distro_exec "/bin/passwd" -d "${DEFAULT_LOGIN}"
+	status+=-${?}
+
+	if [[ -x ${ROOTFS_DIRECTORY}/bin/passwd ]]; then
+		distro_exec /bin/passwd -d root
+		if [[ ${DEFAULT_LOGIN} != root ]]; then
+			distro_exec /bin/passwd -d "${DEFAULT_LOGIN}"
 		fi
-	fi >>"${LOG_FILE}" 2>&1
-	status+="-${?}"
-	local dir="${ROOTFS_DIRECTORY}/bin"
-	if [ -x "${dir}/sudo" ]; then
-		chmod +s "${dir}/sudo"
-		if [ "${DEFAULT_LOGIN}" != "root" ]; then
-			echo "${DEFAULT_LOGIN}   ALL=(ALL:ALL) NOPASSWD: ALL" >"${ROOTFS_DIRECTORY}/etc/sudoers.d/${DEFAULT_LOGIN}"
+	fi &>>"${LOG_FILE}"
+	status+=-${?}
+
+	local dir="${ROOTFS_DIRECTORY}"/bin
+	if [[ -x ${dir}/sudo ]]; then
+		chmod +s "${dir}"/sudo
+
+		if [[ ${DEFAULT_LOGIN} != root ]]; then
+			echo "${DEFAULT_LOGIN}   ALL=(ALL:ALL) NOPASSWD: ALL" >"${ROOTFS_DIRECTORY}"/etc/sudoers.d/"${DEFAULT_LOGIN}"
 		fi
-		echo "Set disable_coredump false" >"${ROOTFS_DIRECTORY}/etc/sudo.conf"
+
+		echo "Set disable_coredump false" >"${ROOTFS_DIRECTORY}"/etc/sudo.conf
 	fi
-	if [ -x "${dir}/su" ]; then
-		chmod +s "${dir}/su"
+
+	if [[ -x ${dir}/su ]]; then
+		chmod +s "${dir}"/su
 	fi
-	status+="-${?}"
-	local resolv_conf="${ROOTFS_DIRECTORY}/etc/resolv.conf"
-	chmod 777 -R "${resolv_conf}"
-	rm -f "${resolv_conf}"
-	if [ -n "${PREFIX}" ] && [ -f "${PREFIX}/etc/resolv.conf" ]; then
-		cp "${PREFIX}/etc/resolv.conf" "${resolv_conf}"
+	status+=-${?}
+
+	local resolv_conf=${ROOTFS_DIRECTORY}/etc/resolv.conf
+	remove "${resolv_conf}"
+
+	if [[ ${PREFIX} && -f ${PREFIX}/etc/resolv.conf ]]; then
+		cp "${PREFIX}"/etc/resolv.conf "${resolv_conf}"
 	elif touch "${resolv_conf}" && chmod +w "${resolv_conf}"; then
 		cat >"${resolv_conf}" <<-EOF
 			nameserver 8.8.8.8
 			nameserver 8.8.4.4
 		EOF
 	fi
-	status+="-${?}"
-	cat >"${ROOTFS_DIRECTORY}/etc/hosts" <<-EOF
+	status+=-${?}
+
+	cat >"${ROOTFS_DIRECTORY}"/etc/hosts <<-EOF
 		# IPv4
 		127.0.0.1   localhost.localdomain localhost
 
@@ -1541,7 +1709,8 @@ extra_setups() {
 		ff02::2     ip6-allrouters
 		ff02::3     ip6-allhosts
 	EOF
-	status+="-${?}"
+	status+=-${?}
+
 	echo -n "${status}"
 }
 
@@ -1554,106 +1723,338 @@ distro_exec() {
 		--cwd=/ \
 		--root-id \
 		--bind=/dev \
-		--bind="/dev/urandom:/dev/random" \
+		--bind=/dev/urandom:/dev/random \
 		--bind=/proc \
-		--bind="/proc/self/fd:/dev/fd" \
-		--bind="/proc/self/fd/0:/dev/stdin" \
-		--bind="/proc/self/fd/1:/dev/stdout" \
-		--bind="/proc/self/fd/2:/dev/stderr" \
+		--bind=/proc/self/fd:/dev/fd \
+		--bind=/proc/self/fd/0:/dev/stdin \
+		--bind=/proc/self/fd/1:/dev/stdout \
+		--bind=/proc/self/fd/2:/dev/stderr \
 		--bind=/sys \
-		--bind="${ROOTFS_DIRECTORY}/proc/.loadavg:/proc/loadavg" \
-		--bind="${ROOTFS_DIRECTORY}/proc/.stat:/proc/stat" \
-		--bind="${ROOTFS_DIRECTORY}/proc/.uptime:/proc/uptime" \
-		--bind="${ROOTFS_DIRECTORY}/proc/.version:/proc/version" \
-		--bind="${ROOTFS_DIRECTORY}/proc/.vmstat:/proc/vmstat" \
-		--bind="${ROOTFS_DIRECTORY}/proc/.sysctl_entry_cap_last_cap:/proc/sys/kernel/cap_last_cap" \
-		--bind="${ROOTFS_DIRECTORY}/proc/.sysctl_inotify_max_user_watches:/proc/sys/fs/inotify/max_user_watches" \
-		--bind="${ROOTFS_DIRECTORY}/sys/.empty:/sys/fs/selinux" \
+		--bind="${ROOTFS_DIRECTORY}"/proc/.loadavg:/proc/loadavg \
+		--bind="${ROOTFS_DIRECTORY}"/proc/.stat:/proc/stat \
+		--bind="${ROOTFS_DIRECTORY}"/proc/.uptime:/proc/uptime \
+		--bind="${ROOTFS_DIRECTORY}"/proc/.version:/proc/version \
+		--bind="${ROOTFS_DIRECTORY}"/proc/.vmstat:/proc/vmstat \
+		--bind="${ROOTFS_DIRECTORY}"/proc/.sysctl_entry_cap_last_cap:/proc/sys/kernel/cap_last_cap \
+		--bind="${ROOTFS_DIRECTORY}"/proc/.sysctl_inotify_max_user_watches:/proc/sys/fs/inotify/max_user_watches \
+		--bind="${ROOTFS_DIRECTORY}"/sys/.empty:/sys/fs/selinux \
 		--kernel-release="${KERNEL_RELEASE}" \
 		--rootfs="${ROOTFS_DIRECTORY}" \
 		--link2symlink \
 		--kill-on-exit \
 		/bin/env -i \
-		"HOME=/root" \
-		"LANG=C.UTF-8" \
-		"PATH=${DEFAULT_PATH}" \
-		"TERM=${TERM:-xterm-256color}" \
-		"TMPDIR=/tmp" \
+		HOME=/root \
+		LANG=C.UTF-8 \
+		PATH="${DEFAULT_PATH}" \
+		TERM="${TERM:-xterm-256color}" \
+		TMPDIR=/tmp \
 		"${@}"
 }
 
 ################################################################################
-# Initializes the color variables                                              #
+# Starts an animation (it's a bit buggy, only run one at a time)               #
+#                                                                              #
+# Sets Global variables:                                                       #
+#    ANIM_PID                                                                  #
+# Args:                                                                        #
+#     OPTIONS (see case inside)                                                #
+#     Prefix message                                                           #
 ################################################################################
-set_colors() {
-	if ${ENABLE_COLOR} && [ -x "$(command -v tput)" ] && [ "$(tput colors)" -ge 8 ]; then
-		R="$(echo -ne "sgr0\nbold\nsetaf 1" | tput -S)"
-		G="$(echo -ne "sgr0\nbold\nsetaf 2" | tput -S)"
-		Y="$(echo -ne "sgr0\nbold\nsetaf 3" | tput -S)"
-		B="$(echo -ne "sgr0\nbold\nsetaf 4" | tput -S)"
-		M="$(echo -ne "sgr0\nbold\nsetaf 5" | tput -S)"
-		C="$(echo -ne "sgr0\nbold\nsetaf 6" | tput -S)"
-		I="$(tput civis)" # hide cursor
-		V="$(tput cvvis)" # show cursor
-		U="$(tput smul)"  # underline
-		L="$(tput rmul)"  # remove underline
-		N="$(tput sgr0)"  # remove color
+animation() {
+	local frames=('⣾' '⣽' '⣻' '⢿' '⡿' '⣟' '⣯' '⣷')
+	local interval=0.1
+	local start=1
+
+	while getopts ":s" opt; do
+		case "${opt}" in
+			s)
+				start=
+				continue
+				;;
+			*) ;;
+		esac
+	done
+	shift $((OPTIND - 1))
+	unset OPTARG OPTIND opt
+
+	_animate() {
+		local frame
+		while true; do
+			for frame in "${frames[@]}"; do
+				printf " ${T}%s${P}\b\b" "${frame}"
+				sleep "${interval}"
+			done
+		done
+	}
+
+	if [[ ${start} ]]; then
+		local pid_file=$(mktemp --tmpdir) && {
+			(
+				stty -echo
+				printf "${HC}"
+				_animate "${@}" &
+				printf "%s" "${!}" >"${pid_file}"
+			)
+			ANIM_PID=$(cat "${pid_file}")
+			rm -f "${pid_file}"
+		}
 	else
-		R=""
-		G=""
-		Y=""
-		B=""
-		M=""
-		C=""
-		I=""
-		V=""
-		U=""
-		L=""
-		N=""
+		local ifs_old=${IFS}
+		local tty_settings=$(stty -g)
+		# -isig:     Disable processing of INTR, QUIT, SUSP characters (e.g., Ctrl+C, Ctrl+Z)
+		# -icanon:   Disable canonical (line-buffered) input (Input is read character by character)
+		stty -icanon -isig
+		while IFS= read -r -n 1 -t 0.01 _; do
+			:
+		done
+		stty "${tty_settings}"
+		IFS=${ifs_old}
+
+		printf "${RC}"
+		stty echo
+
+		if [[ ${ANIM_PID} ]]; then
+			kill "${ANIM_PID}" &>>"${LOG_FILE}"
+			ANIM_PID=
+		fi
 	fi
 }
 
 ################################################################################
 # Removes files                                                                #
+#                                                                              #
+# Args:                                                                        #
+#     Files to remove                                                          #
 ################################################################################
 remove() {
-	chmod 777 -R "${@}"
-	rm -rf "${@}"
+	chmod 777 -R -- "${@}"
+	rm -rf -- "${@}"
+}
+
+################################################################################
+# Initializes the color variables                                              #
+#                                                                              #
+# Sets Global variables:                                                       #
+#    (All color variables)                                                     #
+################################################################################
+colors() {
+	if [[ ${ENABLE_COLOR} ]]; then
+		N=$'\e[0m'  # reset
+		R=$'\e[91m' # red
+		G=$'\e[92m' # green
+		Y=$'\e[93m' # yellow
+		B=$'\e[94m' # blue
+		M=$'\e[95m' # magenta
+		C=$'\e[96m' # cyan
+		W=$'\e[97m' # white
+		P=${N}      # primary color
+		S=${N}      # secondary color
+		T=${Y}      # tertiary color
+	else
+		N=
+		R=
+		G=
+		Y=
+		B=
+		M=
+		C=
+		W=
+		P=
+		S=
+		T=
+	fi
+
+	HC=$'\e[?25l' # hide cursor
+	RC=$'\e[?25h' # reset cursor
+	SU=$'\e[4m'   # show underline
+	RU=$'\e[24m'  # reset underline
+	SV=$'\e[7m'   # reverse video
+	RV=$'\e[27m'  # reset video
+}
+
+################################################################################
+# Manages the alternate terminal buffer                                        #
+#                                                                              #
+# Args:                                                                        #
+#     OPTIONS (see case inside)                                                #
+#     Question message                                                         #
+################################################################################
+buffer() {
+	local show=
+	local hide=
+	local info=
+	local count=
+
+	while getopts ":shi0123456789" opt; do
+		case "${opt}" in
+			s)
+				show=1
+				continue
+				;;
+			h)
+				hide=1
+				continue
+				;;
+			i)
+				info=1
+				continue
+				;;
+			[0-9])
+				count=${opt}
+				continue
+				;;
+			*) ;;
+		esac
+	done
+	shift $((OPTIND - 1))
+	unset OPTARG OPTIND opt
+
+	if [[ ${show} ]]; then
+		# '\e[?1049h': Use alternative screen buffer
+		# '\e[?25l':   Hide the cursor
+		# '\e[2J':     Clear the screen
+		# '\e[1;%sr':  Limit scrolling area
+		#              Also sets cursor to (0,0)
+		printf "\e[?1049h\e[?25l\e[2J\e[1;%sr" "$((TERM_HEIGHT - 1))"
+		stty -echo
+	fi
+
+	if [[ ${info} ]]; then
+		local line=${*}
+		local width=$((TERM_WIDTH - 1))
+
+		# '\e7':       Save cursor position (more widely supported than '\e[s')
+		# '\e[%sH':    Move cursor to bottom of the terminal
+		# '%-*s':      Align string left and pad with spaces
+		# '\e8':       Restore cursor position (more widely supported than '\e[u')
+		printf "\e7\e[%sH${SV}%-*s\e8${RV}${N}" \
+			"${TERM_HEIGHT}" \
+			"${TERM_WIDTH}" \
+			" ${line:0:${width}}"
+	fi
+
+	if [[ ${hide} ]]; then
+		local ifs_old=${IFS}
+		local tty_settings=$(stty -g)
+		# -isig:     Disable processing of INTR, QUIT, SUSP characters (e.g., Ctrl+C, Ctrl+Z)
+		stty -isig
+
+		if [[ ${count} ]]; then
+			if [[ ${count} ]]; then
+				while [[ ${count} -gt 0 ]]; do
+					buffer -i "Closing in ${count}s"
+					sleep 1
+					((count--))
+				done
+			fi
+		fi
+
+		# -icanon:   Disable canonical (line-buffered) input (Input is read character by character)
+		stty -icanon
+		while IFS= read -r -n 1 -t 0.01 _; do
+			:
+		done
+
+		stty "${tty_settings}"
+		IFS=${ifs_old}
+
+		# '\e[2J':    Clear the terminal
+		# '\e[;r':    Set the scroll region to its default value
+		#             Also sets cursor to (0,0)
+		# '\e[?1049l: Restore main screen buffer
+		# '\e[?25h':  Unhide the cursor
+		printf "\e[2J\e[;r\e[?1049l\e[?25h"
+		stty echo
+	fi
+}
+
+################################################################################
+# Moves the terminal cursor                                                    #
+#                                                                              #
+# Args:                                                                        #
+#     OPTIONS (see case inside)                                                #
+################################################################################
+cursor() {
+	local up=
+	local down=
+	local right=
+	local left=
+	local clear=1
+
+	while getopts ":u:d:r:l:C" opt; do
+		case "${opt}" in
+			u)
+				up=${OPTARG}
+				continue
+				;;
+			d)
+				down=${OPTARG}
+				continue
+				;;
+			r)
+				right=${OPTARG}
+				continue
+				;;
+			l)
+				left=${OPTARG}
+				continue
+				;;
+			C)
+				clear=
+				continue
+				;;
+			*) ;;
+		esac
+	done
+	shift $((OPTIND - 1))
+	unset OPTARG OPTIND opt
+
+	if [[ ${up} ]]; then
+		printf "\r\e[%sA" "${up}"
+	fi
+
+	if [[ ${down} ]]; then
+		printf "\r\e[%sB" "${down}"
+	fi
+
+	if [[ ${right} ]]; then
+		printf "\r\e[%sC" "${right}"
+	fi
+
+	if [[ ${left} ]]; then
+		printf "\r\e[%sD" "${left}"
+	fi
+
+	if [[ ${clear} ]]; then
+		printf "\e[0J"
+	fi
 }
 
 ################################################################################
 # Asks the user to choose from a list of words, then returns the item number   #
-# Allows options (see case inside)                                             #
-# Options after '--' are parsed to msg (see msg description)                   #
+#                                                                              #
+# Args:                                                                        #
+#     OPTIONS (see case inside)                                                #
+#     Item list                                                                #
 ################################################################################
 choose() {
-	local title=""
-	local message=""
-	local prompt="Select option"
-	local default=""
-	local retries=1
-	while getopts ":t:m:p:d:0123456789" opt; do
+	local title=
+	local message=
+	local selected=1
+
+	while getopts ":t:m:d:" opt; do
 		case "${opt}" in
 			t)
-				title="${OPTARG}"
+				title=${OPTARG}
 				continue
 				;;
 			m)
-				message="${OPTARG}"
+				message=${OPTARG}
 				continue
 				;;
 
-			p)
-				prompt="${OPTARG}"
-				continue
-				;;
 			d)
-				default="${OPTARG}"
-				continue
-				;;
-			[0-9])
-				default="${default:-0}"
-				retries=${opt}
+				selected=${OPTARG}
 				continue
 				;;
 			*) ;;
@@ -1661,120 +2062,158 @@ choose() {
 	done
 	shift $((OPTIND - 1))
 	unset OPTARG OPTIND opt
-	if [ -n "${title}" ]; then
+
+	if [[ ${title} ]]; then
 		msg -t "${title}"
 	fi
-	if [ -n "${message}" ]; then
+
+	if [[ ${message} ]]; then
 		msg "${message}"
 	fi
-	local q=$((${#} + 1))
-	msg -l"${default:-0}" "${@}" "quit"
-	if [ -n "${prompt}" ]; then
-		msg -n "${prompt}: "
-	fi
-	local choice i arg
+
+	_list() {
+		msg -l"${selected}" "${@}" "Quit"
+		msg -fn "Use ↑/k (Up), ↓/j (Down), Space/Enter (Select)"
+	}
+
+	_reset() {
+		if [[ ${2} ]]; then
+			cursor -u$((${1} + 2))
+			printf "${RC}"
+			stty echo
+			trap - INT
+		else
+			cursor -u$((${1} + 2)) -C
+		fi
+	}
+
+	_list "${@}"
+	stty -echo
+	printf "${HC}"
+	trap 'printf "${RC}\n"; stty echo; exit 130' INT
+
+	local choice quit
+	quit=$((${#} + 1))
 	while true; do
-		read -ren 1 choice
-		if [ -z "${choice}" ] || [ "${choice}" = " " ]; then
-			msg "Choosing default option '${Y}${default}${C}'."
-			choice="${default}"
+		read -rsn 1 choice
+		if [[ ! ${choice} || ${choice} == " " ]] && [[ ${selected} -gt 0 ]]; then
+			choice=${selected}
+		elif [[ ${choice} == $'\e' ]]; then
+			read -rsn 2 choice
 		fi
+
 		case "${choice,,}" in
-			[1-${#}]) return "${choice}" ;;
-			q | "${q}") msg -q "Operation cancelled." ;;
-			*)
-				i=1
-				for arg in "${@,,}"; do
-					if [[ "${arg}" =~ ^-.* ]]; then
-						continue
-					fi
-					if [ "${choice,,}" = "${arg:0:1}" ]; then
-						return ${i}
-					fi
-					((i++))
-				done
+			[1-${#}])
+				_reset "${#}" -
+				msg "${!choice}"
+				return "${choice}"
 				;;
+			q | "${quit}")
+				_reset "${#}" -
+				msg "Quit"
+				msg -fqm2
+				;;
+			k | j | "[a" | "[b")
+				if [[ ${choice} == "[A" || ${choice} == k ]]; then
+					((selected--))
+				elif [[ ${choice} == "[B" || ${choice} == j ]]; then
+					((selected++))
+				fi
+
+				if [[ ${selected} -lt 1 ]]; then
+					selected=1
+					continue
+				fi
+
+				if [[ ${selected} -gt ${quit} ]]; then
+					selected=${quit}
+					continue
+				fi
+
+				_reset ${#}
+				_list "${@}"
+				continue
+				;;
+			*) ;;
 		esac
-		if [ -n "${default}" ] && [ "${retries}" -eq 0 ]; then
-			msg "Choosing default option '${Y}${default}${C}'."
-			return "${default}"
-		fi
-		((retries--))
-		msg -n "Try again: "
 	done
-
 }
 
 ################################################################################
-# Exits due to unexpected error                                                #
-################################################################################
-error() {
-	msg -e "Exiting due to an unexpected error!"
-	msg -e "Contact ${AUTHOR} at:"
-	msg -q "⇒ ${GITHUB}/${DISTRO_REPOSITORY}"
-}
-
-################################################################################
-# Prints parsed message to the standard output. All messages MUST be printed   #
-# with this function                                                           #
-# Allows options (see case inside)                                             #
+# Prints parsed message to the standard output (all messages MUST be printed   #
+# using this function)                                                         #
+#                                                                              #
+# Args:                                                                        #
+#     OPTIONS (see case inside)                                                #
+#     Message to be printed                                                    #
 ################################################################################
 msg() {
-	local color="${C}"
-	local prefix="   "
-	local postfix=""
-	local quit=false
-	local append=false
-	local extra_msg=""
+	local color=${P}
+	local prefix="${S}│${N}  "
+	local quit=
+	local append=
+	local extra_msg=
 	local highlight_item=0
-	local list_items=false
-	local lead_newline=false
-	local trail_newline=true
-	while getopts ":tseanNqm:l0123456789" opt; do
+	local list_items=
+	local lead_newline=
+	local trail_newline='\n'
+	local extra_msgs=(
+		"Active internet connection required"
+		"See '${PROGRAM_NAME} --help' for more information"
+		"Operation cancelled"
+	)
+	local success=
+	local title=
+
+	while getopts ":hftseanNqm:l0123456789" opt; do
 		case "${opt}" in
+			h)
+				prefix="${S}┌${N}  "
+				;;
+			f)
+				prefix="${S}│${N}\n${S}└${N}  "
+				;;
 			t)
-				prefix="\n${Y}⇒ "
+				title=1
+				prefix="${S}│${N}\n${S}◇${N}  "
 				continue
 				;;
 			s)
-				color="${G}"
+				success=1
+				color=${G}
 				continue
 				;;
 			e)
-				color="${R}"
+				color=${R}
 				continue
 				;;
 			a)
-				append=true
+				append=1
 				continue
 				;;
 			n)
-				trail_newline=false
+				trail_newline=
 				continue
 				;;
 			N)
-				lead_newline=true
+				lead_newline='\n'
 				continue
 				;;
 			q)
-				color="${R}"
-				quit=true
+				quit=1
+				color=${R}
 				continue
 				;;
 			m)
-				local msgs=(
-					"An active internet connection is required."
-					"See '${Y}${PROGRAM_NAME} --help${C}' for more information.")
-				extra_msg="${C}${msgs[${OPTARG}]}${N}"
+				extra_msg=${P}${extra_msgs[${OPTARG}]}${N}
 				continue
 				;;
 			l)
-				list_items=true
-				color="${G}"
+				list_items=1
 				continue
 				;;
 			[0-9])
-				highlight_item="${opt}"
+				highlight_item=${opt}
 				continue
 				;;
 			*) ;;
@@ -1782,68 +2221,124 @@ msg() {
 	done
 	shift $((OPTIND - 1))
 	unset OPTARG OPTIND opt
-	if ${list_items}; then
+
+	if [[ ${success} && ${title} ]]; then
+		prefix="${S}│${N}\n${S}◆${N}  "
+	fi
+
+	if [[ ${list_items} ]]; then
 		local i=1
 		local item
 		for item in "${@}"; do
-			if [ ${i} -eq "${highlight_item}" ]; then
-				echo -ne "\r${prefix}  ${color}<${Y}${i}${color}> ${M}*${Y}${U}${item:0:1}${L}${color}${item:1}${postfix}${N}\n"
+			if [[ ${i} -eq ${highlight_item} ]]; then
+				printf "\r${prefix}  ${S}●${N} ${color}%s${N}\n" "${item}"
 			else
-				echo -ne "\r${prefix}  ${color}<${Y}${i}${color}>  ${Y}${U}${item:0:1}${L}${color}${item:1}${postfix}${N}\n"
+				printf "\r${prefix}  ${S}○${N} ${color}%s${N}\n" "${item}"
 			fi
+
 			((i++))
 		done
 	else
-		local args
-		local message="${*}"
-		if [ -z "${message}" ] && [ -n "${extra_msg}" ]; then
-			message="${extra_msg}"
-			extra_msg=""
+		local message=${*}
+		if [[ ! ${message} && ${extra_msg} ]]; then
+			message=${extra_msg}
+			extra_msg=
 		fi
+
 		while true; do
-			args=""
-			${lead_newline} && args+="\n"
-			${append} || args+="\r${prefix}"
-			args+="${color}${message}${postfix}${N}"
-			${trail_newline} && args+="\n"
-			echo -ne "${args}"
-			if [ -n "${extra_msg}" ]; then
-				message="${extra_msg}"
-				extra_msg=""
+			if [[ ${append} ]]; then
+				printf "${lead_newline}${color}%s${N}${trail_newline}" "${message}"
+			else
+				printf "\r${prefix}${lead_newline}${color}%s${N}${trail_newline}" "${message}"
+			fi
+
+			if [[ ${extra_msg} ]]; then
+				message=${extra_msg}
+				extra_msg=
 			else
 				break
 			fi
 		done
 	fi
-	if ${quit}; then
+
+	if [[ ${quit} ]]; then
 		exit 1
 	fi
 }
 
 ################################################################################
+# Prints parsed message to the standard output in a box                        #
+#                                                                              #
+# Args:                                                                        #
+#     OPTIONS (see case inside)                                                #
+#     Message to be printed                                                    #
+################################################################################
+box() {
+	local header=
+	local footer=
+	local start_prefix="├──"
+	local end_prefix="├──"
+
+	while getopts ":t:h:f:" opt; do
+		case "${opt}" in
+			h)
+				header=${OPTARG}
+				start_prefix="${S}┌${N}  "
+				;;
+			t)
+				header=${OPTARG}
+				start_prefix="${S}◇${N}  "
+				;;
+			f)
+				footer=${OPTARG}
+				end_prefix="${S}└${N}  "
+				;;
+			*) ;;
+		esac
+	done
+	shift $((OPTIND - 1))
+	unset OPTARG OPTIND opt
+
+	local width sep i line
+	width=$((TERM_WIDTH - 5))
+
+	sep=
+	for ((i = width; i > 0; i--)); do
+		sep+=─
+	done
+
+	if [[ ${header} ]]; then
+		header=${header:0:$((width - 1))}
+		header+=" "
+	fi
+
+	if [[ ${footer} ]]; then
+		footer=${footer:0:$((width - 1))}
+		footer+=" "
+	fi
+
+	printf "\r${S}${start_prefix}${P}${header}${S}%s─${N}" "${sep:${#header}}"
+	printf "%s\n" "${@}" | fmt -sw "${width}" -g "${width}" | sed 's/^/ /' |
+		while read -r line; do
+			printf "\n${S}│${N}  ${P}%-*s${N} ${S}" "$((width + 2))" "${line}"
+		done | sed 's/ //'
+	printf "\n${S}${end_prefix}${P}${footer}${S}%s─${N}\n" "${sep:${#footer}}"
+}
+
+################################################################################
 # Asks the user a Y/N question and returns 0/1 respectively                    #
-# Allows options (see case inside)                                             #
-# Options after '--' are parsed to msg (see msg description)                   #
+#                                                                              #
+# Args:                                                                        #
+#     OPTIONS (see case inside)                                                #
+#     Question message                                                         #
 ################################################################################
 ask() {
-	local prompt="y/n/q"
-	local default=""
-	local retries=1
-	while getopts ":yn0123456789" opt; do
-		case "${opt,,}" in
-			y)
-				prompt="Y/n/q"
-				default="Y"
-				continue
-				;;
-			n)
-				prompt="y/N/q"
-				default="N"
-				continue
-				;;
-			[0-9])
-				default="${default:-1}"
-				retries=${opt}
+	local selected=n
+
+	while getopts ":yn" opt; do
+		case "${opt}" in
+			y | n)
+				selected=${opt}
 				continue
 				;;
 			*) ;;
@@ -1851,30 +2346,99 @@ ask() {
 	done
 	shift $((OPTIND - 1))
 	unset OPTARG OPTIND opt
-	msg -n "${@}" "(${prompt}): "
+
+	if [[ ${*} ]]; then
+		msg "${@}"
+	fi
+
+	_msg() {
+		case "${selected}" in
+			y) msg "  ${S}●${N} Yes   ${S}○${N} No   ${S}○${N} Quit" ;;
+			n) msg "  ${S}○${N} Yes   ${S}●${N} No   ${S}○${N} Quit" ;;
+			*) msg "  ${S}○${N} Yes   ${S}○${N} No   ${S}●${N} Quit" ;;
+		esac
+
+		msg -fn "Use ←/h (Left), →/l (Right), Space/Enter (Select)"
+	}
+
+	_reset() {
+		if [[ ${1} ]]; then
+			cursor -u2
+			printf "${RC}"
+			stty echo
+			trap - INT
+		else
+			cursor -u2 -C
+		fi
+	}
+
+	_msg
+	stty -echo
+	printf "${HC}"
+	trap 'printf "${RC}\n"; stty echo; exit 130' INT
+
 	local reply
 	while true; do
-		read -ren 1 reply
-		if [ -z "${reply}" ] || [ "${reply}" = " " ]; then
-			msg "Choosing default option '${Y}${default}${C}'."
-			reply="${default}"
+		read -rsn 1 reply
+
+		if [[ ! ${reply} || ${reply} == " " ]]; then
+			reply=${selected:-q}
+		elif [[ ${reply} == $'\e' ]]; then
+			read -rsn 2 reply
 		fi
+
 		case "${reply,,}" in
-			y) return 0 ;;
-			n) return 1 ;;
-			q) msg -q "Operation cancelled." ;;
+			y)
+				_reset -
+				msg "Yes"
+				return 0
+				;;
+			n)
+				_reset -
+				msg "No"
+				return 1
+				;;
+			q)
+				_reset -
+				msg "Quit"
+				msg -fqm2
+				;;
+			h | l | "[d" | "[c")
+				if [[ ${reply} == "[D" || ${reply} == h ]]; then
+					if [[ ! ${selected} ]]; then
+						selected=n
+					elif [[ ${selected} == n ]]; then
+						selected=y
+					else
+						continue
+					fi
+				elif [[ ${reply} == "[C" || ${reply} == l ]]; then
+					if [[ ${selected} == y ]]; then
+						selected=n
+					elif [[ ${selected} == n ]]; then
+						selected=
+					else
+						continue
+					fi
+				fi
+
+				_reset
+				_msg
+				continue
+				;;
+			*) ;;
 		esac
-		if [ -n "${default}" ] && [ "${retries}" -eq 0 ]; then
-			msg "Choosing default option '${Y}${default}${C}'."
-			case "${default,,}" in
-				y) return 0 ;;
-				n) return 1 ;;
-				q) msg -q "Operation cancelled." ;;
-			esac
-		fi
-		((retries--))
-		msg -n "Try again." "(${prompt}): "
 	done
+}
+
+################################################################################
+# Exits due to an unexpected error                                             #
+################################################################################
+wtf() {
+	msg -te "Something wicked happened while"
+	msg -e "${@:-doing something wicked}"
+	msg -te "Please submit an issue at"
+	msg -fq "${SU}${GITHUB}/${DISTRO_REPOSITORY}/issues${RU}"
 }
 
 ################################################################################
@@ -1882,62 +2446,68 @@ ask() {
 ################################################################################
 
 # Project information
-GITHUB="https://github.com/jorexdeveloper"
-AUTHOR="Jore"
+GITHUB=https://github.com/jorexdeveloper
+AUTHOR=Jore
 
 # Default env path
-DEFAULT_PATH="/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games:/system/bin:/system/xbin"
+DEFAULT_PATH=/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games:/system/bin:/system/xbin
 
 # Output for log messages
-LOG_FILE="/dev/null"
+LOG_FILE=/dev/null
 
 # Enable color by default
-if [ -t 1 ]; then
-	ENABLE_COLOR=true
+if [[ -t 1 ]]; then
+	ENABLE_COLOR=1
 else
-	ENABLE_COLOR=false
+	ENABLE_COLOR=
 fi
 
-# Permissions for new files
+# Override permissions for new files
 umask 0022
 
 # Main actions
-ACTION_INSTALL=true
-ACTION_CONFIGURE=true
-ACTION_UNINSTALL=false
+ACTION_INSTALL=1
+ACTION_CONFIGURE=1
+ACTION_UNINSTALL=
 
 # Process command line options
-ARGS=()
-while [ "${#}" -gt 0 ]; do
+while [[ ${#} -gt 0 ]]; do
 	case "${1}" in
 		-d | --directory*)
-			optarg="${1/--directory/}"
-			optarg="${optarg/=/}"
-			if [ "${optarg}" = "-d" ] || [ -z "${optarg}" ]; then
+			optarg=${1/--directory/}
+			optarg=${optarg/=/}
+
+			if [[ ! ${optarg} || ${optarg} == -d ]]; then
 				shift
-				optarg="${1}"
+				optarg=${1}
 			fi
-			if [ -z "${optarg}" ]; then
+
+			if [[ ! ${optarg} ]]; then
 				msg -aqm1 "Option '-d' or '--directory' requires an argument."
 			fi
-			if [ -d "${optarg}" ] && [ -r "${optarg}" ]; then
-				cd "${optarg}" || exit 1
+
+			if [[ -d ${optarg} && -r ${optarg} ]]; then
+				cd "${optarg}" || {
+					msg -aq "Can't cd to '${optarg}'"
+					exit 1
+				}
 			else
 				msg -aq "'${optarg}' is not a readable directory!"
 			fi
+
 			unset optarg
 			;;
 		--install-only)
-			ACTION_CONFIGURE=false
+			ACTION_CONFIGURE=
 			;;
 		--config-only)
-			ACTION_INSTALL=false
+			ACTION_INSTALL=
 			;;
 		-u | --uninstall)
-			ACTION_UNINSTALL=true
+			ACTION_UNINSTALL=1
 			;;
 		-l | --log)
-			LOG_FILE="${PROGRAM_NAME%.sh}.log"
+			LOG_FILE=${PROGRAM_NAME%.sh}.log
 			;;
 		-v | --version)
 			print_version
@@ -1948,174 +2518,172 @@ while [ "${#}" -gt 0 ]; do
 			exit
 			;;
 		--color*)
-			optarg="${1/--color/}"
-			optarg="${optarg/=/}"
-			if [ -z "${optarg}" ]; then
+			optarg=${1/--color/}
+			optarg=${optarg/=/}
+
+			if [[ ! ${optarg} ]]; then
 				shift
-				optarg="${1}"
+				optarg=${1}
 			fi
+
+			if [[ ! ${optarg} ]]; then
+				msg -aqm1 "Option '-d' or '--directory' requires an argument."
+			fi
+
 			case "${optarg}" in
 				on)
-					if [ -t 1 ]; then
-						ENABLE_COLOR=true
+					if [[ -t 1 ]]; then
+						ENABLE_COLOR=1
 					else
-						ENABLE_COLOR=false
+						ENABLE_COLOR=
 					fi
-					set_colors
+					colors
 					;;
 				always)
-					ENABLE_COLOR=true
-					set_colors
+					ENABLE_COLOR=1
+					colors
 					;;
 				off | never)
-					ENABLE_COLOR=false
-					set_colors
+					ENABLE_COLOR=
+					colors
 					;;
-				"") msg -aqm1 "Option '--color' requires an argument." ;;
 				*)
 					msg -aqm1 "Invalid  argument '${optarg}' for '--color'."
 					;;
 			esac
 			unset optarg
 			;;
-		# Developer options to speed up testing
 		-S | --no-safety-check)
-			safety_check=false
+			_no_safety_check=1
 			;;
 		-P | --no-package-check)
-			package_check=false
+			_no_package_check=1
 			;;
 		-C | --no-rootfs-directory-check)
-			rootfs_directory_check=false
+			_no_rootfs_directory_check=1
 			;;
 		-D | --no-download-rootfs-archive)
-			download_rootfs_archive=false
+			_no_download_rootfs_archive=1
 			;;
 		-V | --no-verify-rootfs-archive)
-			verify_rootfs_archive=false
+			_no_verify_rootfs_archive=1
 			;;
 		-X | --no-extract-rootfs-archive)
-			extract_rootfs_archive=false
+			_no_extract_rootfs_archive=1
 			;;
 		-K | --no-make-configurations)
-			make_configurations=false
+			_no_make_configurations=1
 			;;
 		-H | --help-dev)
-			msg -a "Usage: ${Y}${PROGRAM_NAME}${C} [OPTION] [DIRECTORY]"
-			msg -aN "These options are for development only, meant to speed up testing of the program, use with caution!"
-			msg -aN "OPTIONS:"
-			msg -- "-S, --no-safety-check            Disable fuction call."
-			msg -- "-P, --no-package-check           Disable fuction call."
-			msg -- "-C, --no-rootfs-directory-check  Disable fuction call."
-			msg -- "-D, --no-verify-download-archive Disable fuction call."
-			msg -- "-V, --no-verify-rootfs-archive   Disable fuction call."
-			msg -- "-X, --no-verify-extract-archive  Disable fuction call."
-			msg -- "-K, --no-make-configurations     Disable fuction call."
-			msg -- "-H, --help-dev                   Show these options."
+			echo "Usage: ${T}${PROGRAM_NAME}${P} [OPTION] [DIRECTORY]"
+			echo
+			echo "These options are for development only, meant to speed up testing of the program, use with caution!"
+			echo
+			echo "OPTIONS:"
+			echo "  -S, --no-safety-check            Disable fuction call."
+			echo "  -P, --no-package-check           Disable fuction call."
+			echo "  -C, --no-rootfs-directory-check  Disable fuction call."
+			echo "  -D, --no-verify-download-archive Disable fuction call."
+			echo "  -V, --no-verify-rootfs-archive   Disable fuction call."
+			echo "  -X, --no-verify-extract-archive  Disable fuction call."
+			echo "  -K, --no-make-configurations     Disable fuction call."
+			echo "  -H, --help-dev                   Show these options."
 			exit
 			;;
 		--)
 			shift
-			ARGS=("${ARGS[@]}" "${@}")
 			break
 			;;
 		-*)
 			msg -aqm1 "Unrecognized option '${1}'."
 			;;
-		*)
-			ARGS=("${ARGS[@]}" "${1}")
-			;;
+		*) break ;;
 	esac
 	shift
 done
-set -- "${ARGS[@]}"
-unset ARGS
 
 # Prevent extra arguments except directory
-if [ "${#}" -gt 1 ]; then
+if [[ ${#} -gt 1 ]]; then
 	msg -aqm1 "Received too many arguments."
 fi
 
 # Update colors
-set_colors
+colors
 
 # Set the rootfs directory
-if [ -n "${1}" ]; then
-	ROOTFS_DIRECTORY="$(realpath "${1}")"
-	if [[ "${ROOTFS_DIRECTORY}" != "${TERMUX_FILES_DIR}"* ]]; then
-		msg -aqm1 "The install directory '${Y}${ROOTFS_DIRECTORY}${R}' is not within '${Y}${TERMUX_FILES_DIR}${R}'."
+if [[ ${1} ]]; then
+	ROOTFS_DIRECTORY=$(realpath "${1}")
+
+	if [[ ${ROOTFS_DIRECTORY} != "${TERMUX_FILES_DIR}"* ]]; then
+		msg -aq "The rootfs directory ${T}${ROOTFS_DIRECTORY}${R} is NOT within ${T}${TERMUX_FILES_DIR}${R}."
 	fi
 else
-	ROOTFS_DIRECTORY="${DEFAULT_ROOTFS_DIR}"
+	ROOTFS_DIRECTORY=${DEFAULT_ROOTFS_DIR}
 fi
 
 # Uninstall rootfs
-if ${ACTION_UNINSTALL}; then
+if [[ ${ACTION_UNINSTALL} ]]; then
 	uninstall_rootfs
 	exit
 fi
 
+# For some message customizations
+if [[ ${ACTION_INSTALL} ]]; then
+	main_action=install
+else
+	main_action=configur
+fi
+
 # Pre install actions
-if ${ACTION_INSTALL} || ${ACTION_CONFIGURE}; then
+if [[ ${ACTION_INSTALL} || ${ACTION_CONFIGURE} ]]; then
 	pre_check_actions # External function
-	${safety_check:-:} && safety_check
-	# For some message customizations
-	if ${ACTION_INSTALL}; then
-		action="install"
-	else
-		action=configure
-	fi
+	[[ ! ${_no_safety_check} ]] && safety_check
+
+	# Get terminal size after safety check
+	read -r TERM_HEIGHT TERM_WIDTH < <(stty size)
+
 	clear
 	distro_banner # External function
 	print_intro
 	check_arch
-	${package_check:-:} && package_check &&
-		# Try to re-enable color after package check
-		if ${ENABLE_COLOR} && [ -z "${C}" ]; then
-			set_colors
-			if [ -n "${C}" ]; then
-				clear
-				distro_banner
-				print_intro
-			fi
-		fi
+	[[ ! ${_no_package_check} ]] && package_check
 	post_check_actions # External function
-	msg -t "I shall now ${action} ${DISTRO_NAME} in:"
-	msg "⇒ ${Y}${ROOTFS_DIRECTORY}${C}"
+	msg -t "${main_action^}ing ${DISTRO_NAME} in"
+	msg "${T}${ROOTFS_DIRECTORY}${P}"
 fi
 
 # Install actions
-if ${ACTION_INSTALL}; then
-	${rootfs_directory_check:-:} && rootfs_directory_check
+if [[ ${ACTION_INSTALL} ]]; then
+	[[ ! ${_no_rootfs_directory_check} ]] && rootfs_directory_check
 	pre_install_actions # External function
-	${download_rootfs_archive:-:} && download_rootfs_archive
-	${verify_rootfs_archive:-:} && verify_rootfs_archive
-	${extract_rootfs_archive:-:} && extract_rootfs_archive
+	[[ ! ${_no_download_rootfs_archive} ]] && download_rootfs_archive
+	[[ ! ${_no_verify_rootfs_archive} ]] && verify_rootfs_archive
+	[[ ! ${_no_extract_rootfs_archive} ]] && extract_rootfs_archive
 	post_install_actions # External function
 fi
 
 # Create launchers
-if ${ACTION_INSTALL} || ${ACTION_CONFIGURE}; then
+if [[ ${ACTION_INSTALL} || ${ACTION_CONFIGURE} ]]; then
 	create_rootfs_launcher
 	create_vnc_launcher
 fi
 
 # Post install configurations
-if ${ACTION_CONFIGURE}; then
+if [[ ${ACTION_CONFIGURE} ]]; then
 	pre_config_actions # External function
-	${make_configurations:-:} && make_configurations
+	[[ ! ${_no_make_configurations} ]] && make_configurations
 	post_config_actions # External function
 	set_user_shell
 	set_zone_info
 fi
 
 # Clean up files
-if ${ACTION_INSTALL}; then
+if [[ ${ACTION_INSTALL} ]]; then
 	prompt_cleanup
 fi
 
 # Print message for successful completion
-if ${ACTION_INSTALL} || ${ACTION_CONFIGURE}; then
+if [[ ${ACTION_INSTALL} || ${ACTION_CONFIGURE} ]]; then
 	pre_complete_actions # External function
 	show_complete_msg
 	post_complete_actions # External function
