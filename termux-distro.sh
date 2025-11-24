@@ -524,7 +524,7 @@ create_rootfs_launcher() {
 		                echo "Option '-R' or '--restore' requires an argument."
 		                exit 1
 		            fi
-		            if [[ -e \${optarg} ]]; then
+		            if [[ ! -e \${optarg} ]]; then
 		                echo "'\${optarg}' is missing"
 		                exit 1
 		            fi
