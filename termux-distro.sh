@@ -1030,7 +1030,7 @@ make_configurations() {
 	msg -tn "Configuring ${DISTRO_NAME}..."
 
 	local config status lines=1
-	for config in sys_setup ids_setup extra_setups env_setup; do
+	for config in sys_setup extra_setups env_setup; do
 		status=$(${config} 2>>"${LOG_FILE}")
 
 		if [[ ${status//-0/} ]]; then
@@ -1616,7 +1616,7 @@ env_setup() {
 }
 
 ################################################################################
-# Adds android-specific UIDs/GIDs to /etc/group and /etc/gshadow               #
+# @DEPRECATED: Adds android-specific UIDs/GIDs to /etc/group and /etc/gshadow  #
 ################################################################################
 ids_setup() {
 	local status=
